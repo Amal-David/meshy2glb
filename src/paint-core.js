@@ -1,6 +1,9 @@
 import { binaryCut } from './binary-cut.js';
 // Independent perceptual quantization + contrast-aware Potts cleanup.
 // See docs/ALGORITHM.md for the objective, guarantees, benchmark scope and limits.
+// One place for the paint budgets. Input is what a model may contain; output is the
+// refined, conforming mesh handed to the slicer writer.
+export const PAINT_LIMITS = { input: 500000, output: 1000000, graph: 4000000 };
 export const srgbToLinear = x => x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
 export const linearToSrgb = x => Math.max(0, Math.min(1, x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055));
 export function rgbToLab(rgb) {
@@ -17,7 +20,8 @@ export function labToRgb([L, a, b]) {
 export const distance2 = (a, b) => (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2 + (a[2] - b[2]) ** 2;
 export function nearest(color, palette) {
   let best = 0, cost = Infinity;
-  palette.forEach((p, i) => { const d = distance2(color, p); if (d < cost) { cost = d; best = i; } }); return best;
+  for (let i = 0; i < palette.length; i++) { const d = distance2(color, palette[i]); if (d < cost) { cost = d; best = i; } }
+  return best;
 }
 export function fitPalette(colors, weights, count = 4) {
   if (!colors.length || colors.length > 100000 || !Number.isInteger(count) || count < 2 || count > 16) throw new Error('Palette needs samples and 2–16 colors');
@@ -41,49 +45,82 @@ export function fitPalette(colors, weights, count = 4) {
   }
   return palette.map(labToRgb);
 }
+const validColor = rgb => Array.isArray(rgb) && rgb.length === 3 && Number.isFinite(rgb[0]) && rgb[0] >= 0 && rgb[0] <= 1 && Number.isFinite(rgb[1]) && rgb[1] >= 0 && rgb[1] <= 1 && Number.isFinite(rgb[2]) && rgb[2] >= 0 && rgb[2] <= 1;
 export function optimizeLabels(colors, paletteRgb, edges, { strength = 0.35, sigma = 0.075, passes = 6, weights, initial, solver = 'auto' } = {}) {
-  for (const rgb of [...colors, ...paletteRgb]) if (!Array.isArray(rgb) || rgb.length !== 3 || rgb.some(v => !Number.isFinite(v) || v < 0 || v > 1)) throw new Error('Invalid cleanup color');
-  const n = colors.length, palette = paletteRgb.map(rgbToLab), labs = colors.map(rgbToLab);
-  if (!n || n > 500000 || palette.length < 1 || palette.length > 16 || edges.length > n * 8) throw new Error('Paint graph exceeds its budget');
+  for (let i = 0; i < colors.length; i++) if (!validColor(colors[i])) throw new Error('Invalid cleanup color');
+  for (const rgb of paletteRgb) if (!validColor(rgb)) throw new Error('Invalid cleanup color');
+  const n = colors.length, count = paletteRgb.length, palette = paletteRgb.map(rgbToLab);
+  if (!n || n > PAINT_LIMITS.graph || count < 1 || count > 16 || edges.length > n * 8) throw new Error('Paint graph exceeds its budget');
   if (!Number.isFinite(strength) || strength < 0 || strength > 5 || !Number.isFinite(sigma) || sigma <= 0 || !Number.isInteger(passes) || passes < 0 || passes > 20) throw new Error('Invalid cleanup settings');
-  const area = weights ?? new Array(n).fill(1), avg = area.reduce((a, b) => a + b, 0) / n;
-  if (area.length !== n || !Number.isFinite(avg) || avg <= 0 || area.some(w => w < 0 || !Number.isFinite(w))) throw new Error('Invalid graph weights');
-  const nodeWeights = area.map(w => w / avg), adjacency = Array.from({ length: n }, () => []), weightedEdges = [];
-  for (const [a, b, length = 1] of edges) {
-    if (![a, b].every(i => Number.isInteger(i) && i >= 0 && i < n) || a === b || !Number.isFinite(length) || length < 0) throw new Error('Invalid graph edge');
-    const w = strength * length * Math.exp(-distance2(labs[a], labs[b]) / (2 * sigma * sigma));
-    adjacency[a].push([b, w]); adjacency[b].push([a, w]); weightedEdges.push([a, b, w]);
+  if (weights && weights.length !== n) throw new Error('Invalid graph weights');
+  let sum = 0; for (let i = 0; i < n; i++) sum += weights ? weights[i] : 1;
+  const avg = sum / n;
+  if (!Number.isFinite(avg) || avg <= 0) throw new Error('Invalid graph weights');
+  // Flat Oklab colors, node weights and a CSR adjacency: no per-node objects.
+  const labs = new Float64Array(n * 3), nodeWeights = new Float64Array(n), pal = new Float64Array(count * 3);
+  for (let i = 0; i < n; i++) {
+    const w = weights ? weights[i] : 1; if (!(w >= 0) || !Number.isFinite(w)) throw new Error('Invalid graph weights');
+    nodeWeights[i] = w / avg; const lab = rgbToLab(colors[i]); labs[i * 3] = lab[0]; labs[i * 3 + 1] = lab[1]; labs[i * 3 + 2] = lab[2];
   }
-  const labels = initial ? new Uint8Array(initial) : Uint8Array.from(labs, c => nearest(c, palette));
-  if (labels.length !== n || labels.some(v => v >= palette.length)) throw new Error('Invalid initial labels');
-  const unary = (i, label) => nodeWeights[i] * distance2(labs[i], palette[label]) / (sigma * sigma);
+  palette.forEach((p, i) => pal.set(p, i * 3));
+  const m = edges.length, edgeA = new Int32Array(m), edgeB = new Int32Array(m), edgeW = new Float64Array(m), offsets = new Int32Array(n + 1);
+  for (let e = 0; e < m; e++) {
+    const edge = edges[e], a = edge[0], b = edge[1], length = edge[2] === undefined ? 1 : edge[2];
+    if (!Number.isInteger(a) || a < 0 || a >= n || !Number.isInteger(b) || b < 0 || b >= n || a === b || !Number.isFinite(length) || length < 0) throw new Error('Invalid graph edge');
+    const d = (labs[a * 3] - labs[b * 3]) ** 2 + (labs[a * 3 + 1] - labs[b * 3 + 1]) ** 2 + (labs[a * 3 + 2] - labs[b * 3 + 2]) ** 2;
+    edgeA[e] = a; edgeB[e] = b; edgeW[e] = strength * length * Math.exp(-d / (2 * sigma * sigma)); offsets[a + 1]++; offsets[b + 1]++;
+  }
+  for (let i = 0; i < n; i++) offsets[i + 1] += offsets[i];
+  const fill = offsets.slice(0, n), neighbor = new Int32Array(m * 2), neighborW = new Float64Array(m * 2);
+  for (let e = 0; e < m; e++) {
+    const a = edgeA[e], b = edgeB[e]; neighbor[fill[a]] = b; neighborW[fill[a]++] = edgeW[e]; neighbor[fill[b]] = a; neighborW[fill[b]++] = edgeW[e];
+  }
+  const nearestLabel = i => {
+    let best = 0, cost = Infinity;
+    for (let l = 0; l < count; l++) { const d = (labs[i * 3] - pal[l * 3]) ** 2 + (labs[i * 3 + 1] - pal[l * 3 + 1]) ** 2 + (labs[i * 3 + 2] - pal[l * 3 + 2]) ** 2; if (d < cost) { cost = d; best = l; } }
+    return best;
+  };
+  let labels;
+  if (initial) labels = new Uint8Array(initial); else { labels = new Uint8Array(n); for (let i = 0; i < n; i++) labels[i] = nearestLabel(i); }
+  if (labels.length !== n || labels.some(v => v >= count)) throw new Error('Invalid initial labels');
+  const s2 = sigma * sigma;
+  const unary = (i, l) => nodeWeights[i] * ((labs[i * 3] - pal[l * 3]) ** 2 + (labs[i * 3 + 1] - pal[l * 3 + 1]) ** 2 + (labs[i * 3 + 2] - pal[l * 3 + 2]) ** 2) / s2;
   const energy = () => {
     let e = 0; for (let i = 0; i < n; i++) e += unary(i, labels[i]);
-    for (const [a, b, w] of weightedEdges) if (labels[a] !== labels[b]) e += w; return e;
+    for (let j = 0; j < m; j++) if (labels[edgeA[j]] !== labels[edgeB[j]]) e += edgeW[j]; return e;
   };
   const energies = [energy()]; let changed = 0, cutLimited = false;
-  if (passes > 0 && palette.length === 2 && n <= 12000 && solver !== 'icm') {
+  if (passes > 0 && count === 2 && n <= 12000 && solver !== 'icm') {
     try {
-      const cut = binaryCut(Array.from({ length:n }, (_,i) => [unary(i,0),unary(i,1)]), weightedEdges);
-      for(let i=0;i<n;i++) if(labels[i] !== cut.labels[i]) changed++;
+      const cut = binaryCut(Array.from({ length: n }, (_, i) => [unary(i, 0), unary(i, 1)]), Array.from({ length: m }, (_, e) => [edgeA[e], edgeB[e], edgeW[e]]));
+      for (let i = 0; i < n; i++) if (labels[i] !== cut.labels[i]) changed++;
       labels.set(cut.labels); energies.push(energy());
-      return { labels, energies, changed, solver:'binary-min-cut', cutSteps:cut.steps };
+      return { labels, energies, changed, solver: 'binary-min-cut', cutSteps: cut.steps };
     } catch (error) { if (!error.message.includes('operation budget')) throw error; cutLimited = true; }
   }
   // Sequential ICM: every accepted update strictly lowers this same global energy.
+  // Candidates are the current label, the nearest palette color and the neighbors' labels.
+  const candidates = new Uint8Array(count);
   for (let pass = 0; pass < passes; pass++) {
     let changes = 0;
     for (let j = 0; j < n; j++) {
-      const i = pass % 2 ? n - 1 - j : j;
-      const candidates = new Set([labels[i], nearest(labs[i], palette), ...adjacency[i].map(([other]) => labels[other])]);
-      const cost = label => unary(i, label) + adjacency[i].reduce((sum, [other, w]) => sum + (labels[other] === label ? 0 : w), 0);
-      let best = labels[i], value = cost(best);
-      for (const label of candidates) { const e = cost(label); if (e < value - 1e-12) { best = label; value = e; } }
-      if (best !== labels[i]) { labels[i] = best; changes++; }
+      const i = pass % 2 ? n - 1 - j : j, from = offsets[i], to = offsets[i + 1], current = labels[i];
+      let seen = 1 << current, total = 1; candidates[0] = current;
+      const near = nearestLabel(i); if (!(seen & (1 << near))) { seen |= 1 << near; candidates[total++] = near; }
+      for (let k = from; k < to; k++) { const l = labels[neighbor[k]]; if (!(seen & (1 << l))) { seen |= 1 << l; candidates[total++] = l; } }
+      if (total === 1) continue;
+      let best = current, value = 0;
+      for (let c = 0; c < total; c++) {
+        const label = candidates[c]; let pair = 0;
+        for (let k = from; k < to; k++) pair += labels[neighbor[k]] === label ? 0 : neighborW[k];
+        const cost = unary(i, label) + pair;
+        if (c === 0) value = cost; else if (cost < value - 1e-12) { best = label; value = cost; }
+      }
+      if (best !== current) { labels[i] = best; changes++; }
     }
     changed += changes; energies.push(energy()); if (!changes) break;
   }
-  return { labels, energies, changed, solver:'icm', cutLimited };
+  return { labels, energies, changed, solver: 'icm', cutLimited };
 }
 export function gridEdges(width, height) {
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 || width * height > 500000) throw new Error('Invalid grid');

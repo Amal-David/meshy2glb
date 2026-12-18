@@ -26,7 +26,7 @@ A registry of original shared mesh edges and per-face grid edges propagates boun
 
 Vertex-color gradients, tiled UVs, degenerate UVs and unsupported groups take a conservative shared-edge red/green refinement path. Split edges are propagated to adjacent faces before triangulation; if the triangle budget cannot accommodate a complete pass, the pass is not partially applied. This sampled path does not have the raster-enumeration guarantee.
 
-Budgets: at most 150,000 paint input/output triangles, up to 512 pixels of horizontal tracing resolution, a one-megapixel aggregate contour-label budget, and a five-million intersection-check budget. Texture readback uses a separate four-megapixel aggregate cap. These limits make failures explicit rather than silently promising arbitrarily high detail.
+Budgets: at most 500,000 paint input triangles and 1,000,000 output triangles, up to 512 pixels of horizontal tracing resolution, a one-megapixel aggregate contour-label budget, and a forty-million intersection-check budget. Welded vertices and shared edges are identified through integer hash tables rather than text keys, and the page hands the worker flat typed arrays; both are what make the larger budgets practical. Texture readback uses a separate four-megapixel aggregate cap. These limits make failures explicit rather than silently promising arbitrarily high detail.
 
 ## 3. Optimize labels with source contrast
 

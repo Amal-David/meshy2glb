@@ -96,9 +96,11 @@ Pick what to export under **Content**, then a **Format**:
 
 | Content | What you get |
 | --- | --- |
-| Original asset | The model as loaded. A `.meshy` file exports as its decompressed GLB. |
+| Original asset | The model as loaded. A plain GLB exports byte for byte. A `.meshy` file, or a GLB using meshopt compression or quantization, exports as a decoded GLB with standard float geometry. |
 | Painted static snapshot | The limited-color result from [Texture to paint](#texture-to-paint-experimental), as a vertex-colored GLB or a painted 3MF. |
-| Displayed geometry only (static) | The current pose baked into a static GLB, without textures, normals, rigs or animation. GLB only. |
+| Displayed geometry only (static) | The current pose baked into a static GLB, without textures, normals, rigs or animation. GLB only, up to 5,000,000 triangles. |
+
+**Slicers (Bambu Studio, PrusaSlicer, OrcaSlicer).** Meshy stores positions as quantized integers, which strict importers report as a file with no geometry. GLB and glTF exports are now written with standard float geometry to avoid that. For printing, **STL** (geometry only) or a **Painted 3MF** are still the formats slicers handle best.
 
 ## Texture to paint (experimental)
 
@@ -114,6 +116,8 @@ This turns a textured model into a small set of flat color regions that a multi-
 6. Open the 3MF in your slicer and assign filaments to each color.
 
 The default scale is 1000 mm per unit because glTF uses meters. Change it if your model uses other units.
+
+Painting accepts models of up to 500,000 visible triangles and produces at most 1,000,000. A larger model needs reducing first, for example with Meshy's remesh or Blender's Decimate modifier; the other exports do not have this limit.
 
 The result is a static, painted surface. It does not repair meshes, check printability, keep animation, or handle transparent textures. Details smaller than the chosen resolution may disappear. The color fitting uses Oklab, and cleanup keeps edges where the source texture has strong contrast; [docs/ALGORITHM.md](docs/ALGORITHM.md) has the method, budgets and a benchmark against Texture2Paint.
 

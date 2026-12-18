@@ -49,31 +49,31 @@ export function validateMeshes(meshes, maxTriangles = 500000) {
   for (const mesh of meshes) {
     const p = mesh.positions, ix = mesh.indices;
     if (!p?.length || p.length % 3 || p.length > maxTriangles * 9) throw new Error('Invalid position buffer');
-    for (const n of p) if (!Number.isFinite(n) || Math.abs(n) > 1e15) throw new Error('Non-finite or excessive vertex coordinate');
-    const count = ix ? ix.length : p.length / 3;
-    if (!count || count % 3 || (total += count / 3) > maxTriangles) throw new Error('Invalid triangle count or 500k-triangle budget exceeded');
-    if (ix) for (const n of ix) if (!Number.isSafeInteger(n) || n < 0 || n >= p.length / 3) throw new Error('Triangle index is out of bounds');
+    for (let i = 0; i < p.length; i++) if (!(Math.abs(p[i]) <= 1e15)) throw new Error('Non-finite or excessive vertex coordinate');
+    const count = ix ? ix.length : p.length / 3, vertices = p.length / 3;
+    if (!count || count % 3 || (total += count / 3) > maxTriangles) throw new Error(`Invalid triangle count or ${maxTriangles.toLocaleString('en-US')}-triangle budget exceeded`);
+    if (ix) for (let i = 0; i < ix.length; i++) { const n = ix[i]; if (!Number.isSafeInteger(n) || n < 0 || n >= vertices) throw new Error('Triangle index is out of bounds'); }
   }
   return total;
 }
-export function geometryGlb(meshes) {
-  validateMeshes(meshes);
+export function geometryGlb(meshes, maxTriangles = 500000) {
+  validateMeshes(meshes, maxTriangles);
   const json = { asset: { version: '2.0', generator: 'meshy2glb geometry snapshot' }, scene: 0, scenes: [{ nodes: [] }], nodes: [], meshes: [], accessors: [], bufferViews: [], buffers: [] };
   const chunks = []; let length = 0;
   function append(array, componentType, type, count, bounds) {
-    const offset = align4(length); if (offset > length) chunks.push(new Uint8Array(offset - length));
-    const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength); chunks.push(bytes); length = offset + bytes.length;
+    const offset = align4(length);
+    const bytes = new Uint8Array(array.buffer, array.byteOffset, array.byteLength); chunks.push({ offset, bytes }); length = offset + bytes.length;
     const view = json.bufferViews.push({ buffer: 0, byteOffset: offset, byteLength: bytes.length }) - 1;
     return json.accessors.push({ bufferView: view, componentType, count, type, ...bounds }) - 1;
   }
   meshes.forEach((mesh, i) => {
     const p = new Float32Array(mesh.positions), min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-    for (let j = 0; j < p.length; j++) { min[j % 3] = Math.min(min[j % 3], p[j]); max[j % 3] = Math.max(max[j % 3], p[j]); }
+    for (let j = 0; j < p.length; j += 3) for (let c = 0; c < 3; c++) { const v = p[j + c]; if (v < min[c]) min[c] = v; if (v > max[c]) max[c] = v; }
     const primitive = { attributes: { POSITION: append(p, 5126, 'VEC3', p.length / 3, { min, max }) }, mode: 4 };
     if (mesh.indices) primitive.indices = append(new Uint32Array(mesh.indices), 5125, 'SCALAR', mesh.indices.length);
     json.meshes.push({ primitives: [primitive] }); json.nodes.push({ mesh: i, name: `Mesh ${i + 1}` }); json.scenes[0].nodes.push(i);
   });
-  json.buffers.push({ byteLength: length }); const binary = new Uint8Array(length); let at = 0;
-  for (const chunk of chunks) { binary.set(chunk, at); at += chunk.length; }
+  json.buffers.push({ byteLength: length }); const binary = new Uint8Array(length);
+  for (const { offset, bytes } of chunks) binary.set(bytes, offset);
   return writeGlb(json, binary);
 }

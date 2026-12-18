@@ -3,7 +3,7 @@ import { Viewer, disposeObject } from './viewer.js';
 import { FORMATS, extension, importUrl } from './input.js';
 import { loadModel } from './model-loader.js';
 import { workerJob } from './jobs.js';
-import { makePaintInput, paintedScene } from './paint-adapter.js';
+import { makePaintInput, paintTransfer, paintedScene } from './paint-adapter.js';
 import { exportModel, download, formatNotes } from './export.js';
 
 const $ = id => document.getElementById(id);
@@ -89,7 +89,7 @@ async function generatePaint(usePalette = false) {
     await new Promise(resolve => requestAnimationFrame(resolve));
     const input = makePaintInput(source.object), customPalette = usePalette ? paletteInputs() : undefined;
     status('Tracing color boundaries and optimizing paint labels…');
-    const result = await workerJob('./paint-worker.js', { ...input, options: { count: Number($('color-count').value), levels: Number($('paint-detail').value), strength: Number($('cleanup').value), palette: customPalette } }, { signal });
+    const result = await workerJob('./paint-worker.js', { ...input, options: { count: Number($('color-count').value), levels: Number($('paint-detail').value), strength: Number($('cleanup').value), palette: customPalette } }, { signal, transfer: paintTransfer(input) });
     if (!current() || asset !== source) return;
     const next = paintedScene(result); viewer.loadObject(next); cleanPaint(); painted = result; paintRoot = next;
     result.palette.forEach((color, i) => { const swatch = document.createElement('input'); swatch.type = 'color'; swatch.value = '#' + color.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join(''); swatch.setAttribute('aria-label', `Palette color ${i + 1}`); $('palette').append(swatch); });
@@ -104,7 +104,7 @@ $('original-btn').onclick = () => { if (asset) viewer.loadObject(asset.object); 
 function updateExport() {
   const mode = $('export-content').value, format = $('format-select').value;
   $('scale-row').hidden = format !== '3mf';
-  $('export-note').textContent = mode === 'geometry' ? 'Visible displayed geometry at the current pose, baked into world space. GLB only; textures, normals, rigs and animation are not retained.' : formatNotes[format];
+  $('export-note').textContent = mode === 'geometry' ? 'Visible displayed geometry at the current pose, baked into world space as plain float positions. GLB only, up to 5,000,000 triangles; textures, normals, rigs and animation are not retained.' : formatNotes[format];
   for (const option of $('format-select').options) option.disabled = (mode === 'geometry' && option.value !== 'glb') || (option.value === '3mf' && mode !== 'painted');
   if ($('format-select').selectedOptions[0]?.disabled) { $('format-select').value = 'glb'; updateExport(); }
 }

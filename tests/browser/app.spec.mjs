@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readFile } from 'node:fs/promises'; import { resolve } from 'node:path';
 import validator from 'gltf-validator';
 import { geometryGlb, parseGlb, writeGlb } from '../../src/glb.js';
+import { quantizedGlb } from '../quantized-fixture.mjs';
 const origin='http://127.0.0.1:8765';
 const simple=()=>geometryGlb([{positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2]}]);
 function animated(){
@@ -69,4 +70,12 @@ test('extension page bundle captures an explicitly exposed real Three scene',asy
  await page.addScriptTag({path:'dist-extension/page-bundle.js'});
  const result=await page.evaluate(()=>{const api=window[Symbol.for('meshy2glb.capture.v1')],scan=api.scan();return {scan,meshes:api.export(scan.meshes.map(({scene,id})=>({scene,id})))};});
  expect(result.scan.meshes).toHaveLength(1);expect(Math.min(...result.meshes[0].positions.filter((_,i)=>i%3===0))).toBe(3.5);const glb=geometryGlb(result.meshes),report=await validator.validateBytes(new Uint8Array(glb));expect(report.issues.numErrors).toBe(0);
+});
+
+test('quantized GLB exports as standard float geometry in GLB and glTF',async({page})=>{
+ await page.locator('#picker').setInputFiles({name:'quantized.glb',mimeType:'model/gltf-binary',buffer:Buffer.from(quantizedGlb())});await expect(page.locator('#model-info')).toContainText('quantized.glb');
+ const glb=await downloaded(page,'glb'),doc=parseGlb(glb.bytes).json;expect(doc.extensionsRequired).toBeUndefined();expect(doc.accessors[doc.meshes[0].primitives[0].attributes.POSITION].componentType).toBe(5126);
+ const report=await validator.validateBytes(new Uint8Array(glb.bytes));expect(report.issues.numErrors).toBe(0);
+ const gltf=JSON.parse((await downloaded(page,'gltf')).bytes.toString());expect(gltf.extensionsUsed??[]).not.toContain('KHR_mesh_quantization');expect(gltf.accessors[gltf.meshes[0].primitives[0].attributes.POSITION].componentType).toBe(5126);
+ const stl=await downloaded(page,'stl');expect(stl.bytes.readUInt32LE(80)).toBe(1);
 });

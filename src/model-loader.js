@@ -5,6 +5,7 @@ import { isGlbFile, isMeshyFile } from './decrypt.js';
 import { parseGlb, MAX_BYTES } from './glb.js';
 import { extension, resourceIndex, fetchBytes } from './input.js';
 import { workerJob } from './jobs.js';
+import { needsPlainGeometry } from './dequantize.js';
 
 export async function loadModel({ buffer, name, files = [], primaryFile, baseUrl = '', signal }) {
   if (buffer.byteLength > MAX_BYTES) throw new Error('Model exceeds 256 MiB');
@@ -42,6 +43,8 @@ export async function loadModel({ buffer, name, files = [], primaryFile, baseUrl
   let type = extension(name), sourceBuffer = null, sourceJson, object, animations = [];
   try {
     if (isMeshyFile(buffer)) { buffer = await workerJob('./decode-worker.js', { buffer }, { signal, transfer: [buffer] }); type = 'meshy'; sourceBuffer = buffer; }
+    // Compressed or quantized GLBs are decoded once, so the preview and every export share plain float geometry.
+    else if (isGlbFile(buffer) && needsPlainGeometry(parseGlb(buffer).json)) buffer = await workerJob('./decode-worker.js', { buffer }, { signal, transfer: [buffer] });
     if (isGlbFile(buffer)) { sourceJson = parseGlb(buffer).json; sourceBuffer = buffer; if (type !== 'meshy') type = 'glb'; }
     else if (type === 'glb' || type === 'meshy') throw new Error(`Invalid .${type} model`);
     if (type === 'gltf') sourceJson = JSON.parse(new TextDecoder().decode(buffer));

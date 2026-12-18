@@ -5,14 +5,44 @@ import { snapshot, visibleMeshes } from './snapshot.js';
 import { painted3mf } from './paint-adapter.js';
 
 export const formatNotes = {
-  glb: 'Original GLB bytes are retained when possible. Regenerated GLBs preserve supported scene data and clips, not every custom extension.',
-  gltf: 'Self-contained glTF with supported clips and embedded resources. Unknown extensions may not survive regeneration.',
+  glb: 'A plain GLB is returned byte for byte. Meshopt-compressed or quantized sources, including .meshy, are decoded to standard float geometry so slicers and older importers can read them. Regenerated GLBs preserve supported scene data and clips, not every custom extension.',
+  gltf: 'Self-contained glTF with standard float geometry, supported clips and embedded resources. Unknown extensions may not survive regeneration.',
   obj: 'Geometry and UVs only. This exporter does not produce an MTL or texture package; animations are omitted.',
-  stl: 'Geometry only; no colors, textures or animation. STL does not record units.',
+  stl: 'Geometry only; no colors, textures or animation. STL does not record units. The most widely accepted format for slicers.',
   ply: 'Static geometry, normals and supported vertex colors; no image textures or animation.',
   usdz: 'Static export. Basic/Phong materials are approximated as PBR. This build rejects unsupported groups, rigs and vertex colors rather than silently dropping them.',
-  '3mf': 'Painted static snapshot, up to 16 filament regions. Prusa 2 / Bambu paint encoding. Choose units and assign printer/filament slots in the slicer. Not mesh repair.'
+  '3mf': 'Painted static snapshot, up to 16 filament regions and 1,000,000 triangles. Prusa 2 / Bambu paint encoding. Choose units and assign printer/filament slots in the slicer. Not mesh repair.'
 };
+// Displayed-geometry snapshots are plain arrays of floats; this bounds their memory.
+export const GEOMETRY_LIMIT = 5000000;
+// GLTFExporter writes attributes in the type they are stored in, so a quantized source
+// (integer positions, normals or UVs) would be regenerated as a file that slicers and
+// older importers read as empty. Swap in float copies for the export, then put the
+// originals back.
+function plainGeometry(root) {
+  const swapped = [], made = new Map();
+  const float = (attribute, unit) => {
+    const size = attribute.itemSize, array = new Float32Array(attribute.count * size), get = ['getX', 'getY', 'getZ', 'getW'];
+    for (let i = 0; i < attribute.count; i++) for (let c = 0; c < size; c++) array[i * size + c] = attribute[get[c]](i);
+    if (unit) for (let i = 0; i < array.length; i += size) { const length = Math.hypot(array[i], array[i + 1], array[i + 2]); if (length > 0) { array[i] /= length; array[i + 1] /= length; array[i + 2] /= length; } }
+    return new THREE.BufferAttribute(array, size);
+  };
+  const quantized = (name, attribute) => (name === 'position' || name === 'normal' || name === 'tangent' || /^uv\d*$/.test(name)) && !(attribute.array instanceof Float32Array && !attribute.isInterleavedBufferAttribute) && attribute.itemSize <= 4;
+  root.traverse(node => {
+    const source = node.geometry;
+    if (!source?.isBufferGeometry || !Object.entries(source.attributes).some(([name, attribute]) => quantized(name, attribute))) return;
+    let geometry = made.get(source);
+    if (!geometry) {
+      geometry = new THREE.BufferGeometry(); geometry.name = source.name; geometry.userData = source.userData; geometry.index = source.index;
+      geometry.morphTargetsRelative = source.morphTargetsRelative; geometry.drawRange = { ...source.drawRange }; geometry.groups = source.groups.map(g => ({ ...g }));
+      for (const [name, attribute] of Object.entries(source.attributes)) geometry.attributes[name] = quantized(name, attribute) ? float(attribute, name === 'normal' || name === 'tangent') : attribute;
+      for (const [name, list] of Object.entries(source.morphAttributes)) geometry.morphAttributes[name] = list.map(attribute => quantized(name, attribute) ? float(attribute, false) : attribute);
+      made.set(source, geometry);
+    }
+    swapped.push([node, source]); node.geometry = geometry;
+  });
+  return () => { for (const [node, source] of swapped) node.geometry = source; for (const geometry of made.values()) geometry.dispose(); };
+}
 export function download(data, name, type = 'application/octet-stream') {
   const blob = data instanceof Blob ? data : new Blob([data], { type });
   const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = name;
@@ -22,7 +52,8 @@ export async function exportModel(asset, { format = 'glb', mode = 'original', pa
   if (!asset?.object) throw new Error('No model loaded');
   if (mode === 'geometry') {
     if (format !== 'glb') throw new Error('Geometry snapshot exports GLB. Reopen that GLB to convert to other formats.');
-    return geometryGlb(snapshot(geometryRoot ?? asset.object));
+    const limit = GEOMETRY_LIMIT.toLocaleString('en-US');
+    return geometryGlb(snapshot(geometryRoot ?? asset.object, { maxTriangles: GEOMETRY_LIMIT, limitMessage: `The displayed geometry has more than ${limit} triangles, the snapshot limit. Export the original asset instead.` }), GEOMETRY_LIMIT);
   }
   if (mode === 'painted' && (!painted || !paintedRoot)) throw new Error('Generate a painted snapshot first');
   if (format === '3mf') {
@@ -35,9 +66,12 @@ export async function exportModel(asset, { format = 'glb', mode = 'original', pa
   if (format === 'glb' && mode === 'original' && asset.sourceBuffer) { parseGlb(asset.sourceBuffer); return asset.sourceBuffer; }
   if (format === 'glb' || format === 'gltf') {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
-    const out = await new GLTFExporter().parseAsync(root, { binary: format === 'glb', onlyVisible: false, animations: clips ?? [] });
-    if (format === 'glb') { parseGlb(out); return out; }
-    return JSON.stringify(out, null, 2);
+    const restore = plainGeometry(root);
+    try {
+      const out = await new GLTFExporter().parseAsync(root, { binary: format === 'glb', onlyVisible: false, animations: clips ?? [] });
+      if (format === 'glb') { parseGlb(out); return out; }
+      return JSON.stringify(out, null, 2);
+    } finally { restore(); }
   }
   if (format === 'obj') { const { OBJExporter } = await import('three/addons/exporters/OBJExporter.js'); return new OBJExporter().parse(root); }
   if (format === 'stl') { const { STLExporter } = await import('three/addons/exporters/STLExporter.js'); return new STLExporter().parse(root, { binary: true }); }

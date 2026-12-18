@@ -17,7 +17,6 @@ function multiply(a, b) {
   for (let col = 0; col < 4; col++) for (let row = 0; row < 4; row++) for (let k = 0; k < 4; k++) c[col * 4 + row] += a[k * 4 + row] * b[col * 4 + k];
   return c;
 }
-const point = (p, m) => [m[0]*p[0]+m[4]*p[1]+m[8]*p[2]+m[12], m[1]*p[0]+m[5]*p[1]+m[9]*p[2]+m[13], m[2]*p[0]+m[6]*p[1]+m[10]*p[2]+m[14]];
 function mirrored(m) { return m[0]*(m[5]*m[10]-m[6]*m[9])-m[4]*(m[1]*m[10]-m[2]*m[9])+m[8]*(m[1]*m[6]-m[2]*m[5]) < 0; }
 export function attribute(attr, i, size) {
   if (!attr || i < 0 || i >= attr.count) throw new Error('Missing or invalid vertex attribute');
@@ -27,51 +26,56 @@ export function attribute(attr, i, size) {
     const value = attr[methods[c]](i); if (!Number.isFinite(value)) throw new Error('Non-finite vertex attribute'); return value;
   });
 }
-export function snapshot(root, { selected, maxTriangles = 250000, withAttributes = false } = {}) {
+// maxTriangles bounds memory; limitMessage lets a caller explain its own budget.
+export function snapshot(root, { selected, maxTriangles = 250000, withAttributes = false, limitMessage } = {}) {
   root.updateWorldMatrix?.(true, true);
-  const output = []; let total = 0;
+  const output = [], wanted = selected && new Set(selected); let total = 0;
   for (const { node, id } of visibleMeshes(root)) {
-    if (selected && !selected.includes(id)) continue;
-    const geo = node.geometry, pos = geo.attributes.position, ix = geo.index, materials = Array.isArray(node.material) ? node.material : [node.material];
+    if (wanted && !wanted.has(id)) continue;
+    const geo = node.geometry, pos = geo.attributes.position, ix = geo.index, multi = Array.isArray(node.material), materials = multi ? node.material : [node.material];
     const count = ix?.count ?? pos.count, start = Math.max(0, geo.drawRange?.start ?? 0), end = Math.min(count, start + (geo.drawRange?.count ?? Infinity));
     if (!Number.isInteger(start) || start % 3 || end % 3) throw new Error('Non-triangle draw range is unsupported');
     if (node.isInstancedMesh && node.morphTexture) throw new Error('Per-instance morph textures cannot be baked safely');
     const instances = node.isInstancedMesh ? node.count : 1;
     if (!Number.isInteger(instances) || instances < 0 || instances > 10000) throw new Error('Invalid instance count');
+    const vertexCount = pos.count, vector = node.position?.clone?.(), deformed = node.isSkinnedMesh || geo.morphAttributes?.position?.length;
+    const reader = node.getVertexPosition && vector, direct = typeof pos.getX === 'function' && typeof pos.getY === 'function' && typeof pos.getZ === 'function';
+    const groups = multi ? geo.groups ?? [] : null, remap = Number.isInteger(vertexCount) && vertexCount >= 0 ? new Int32Array(vertexCount) : null;
     for (let instance = 0; instance < instances; instance++) {
-      let matrix = Array.from(node.matrixWorld?.elements ?? identity);
+      let m = Array.from(node.matrixWorld?.elements ?? identity);
       if (node.isInstancedMesh) {
         if (!node.instanceMatrix?.array) throw new Error('Instance transforms are unavailable');
-        matrix = multiply(matrix, Array.from(node.instanceMatrix.array.slice(instance * 16, instance * 16 + 16)));
+        m = multiply(m, Array.from(node.instanceMatrix.array.slice(instance * 16, instance * 16 + 16)));
       }
-      const triangles = [], positions = [], indices = [], remap = new Map(), extra = [], materialIds = [];
-      const vector = node.position?.clone?.();
+      const flip = mirrored(m), positions = [], indices = [], materialIds = [], sourceIndex = [];
+      remap?.fill(-1);
       const read = index => {
-        if (remap.has(index)) return remap.get(index);
-        if (index >= pos.count || index < 0 || !Number.isInteger(index)) throw new Error('Invalid geometry index');
-        let local;
-        if ((node.isSkinnedMesh || geo.morphAttributes?.position?.length) && (!vector || !node.getVertexPosition)) throw new Error('Cannot bake this deformed mesh safely');
-        if (node.getVertexPosition && vector) { node.getVertexPosition(index, vector); local = [vector.x, vector.y, vector.z]; }
-        else local = attribute(pos, index, 3);
-        const world = point(local, matrix); if (world.some(v => !Number.isFinite(v) || Math.abs(v) > 1e15)) throw new Error('Invalid world-space position');
-        const outIndex = positions.length / 3; positions.push(...world); remap.set(index, outIndex);
-        if (withAttributes) {
-          const color = geo.attributes.color ? attribute(geo.attributes.color, index, 3) : [1, 1, 1];
-          const instanceLinear = node.instanceColor ? attribute(node.instanceColor, instance, 3) : [1, 1, 1];
-          color.forEach((c, j) => color[j] = c * instanceLinear[j]);
-          extra.push({ p: world, linear: color, instanceLinear, uv: geo.attributes.uv ? attribute(geo.attributes.uv, index, 2) : [0, 0], sourceIndex: index });
+        if (!remap || !Number.isInteger(index) || index >= vertexCount || index < 0) throw new Error(remap ? 'Invalid geometry index' : 'Missing or invalid vertex attribute');
+        const known = remap[index]; if (known >= 0) return known;
+        if (deformed && !reader) throw new Error('Cannot bake this deformed mesh safely');
+        let x, y, z;
+        if (reader) { node.getVertexPosition(index, vector); x = vector.x; y = vector.y; z = vector.z; }
+        else {
+          if (!direct) throw new Error('Unsupported vertex-attribute representation');
+          x = pos.getX(index); y = pos.getY(index); z = pos.getZ(index);
+          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) throw new Error('Non-finite vertex attribute');
         }
+        const wx = m[0]*x+m[4]*y+m[8]*z+m[12], wy = m[1]*x+m[5]*y+m[9]*z+m[13], wz = m[2]*x+m[6]*y+m[10]*z+m[14];
+        if (!(Math.abs(wx) <= 1e15) || !(Math.abs(wy) <= 1e15) || !(Math.abs(wz) <= 1e15)) throw new Error('Invalid world-space position');
+        const outIndex = positions.length / 3; positions.push(wx, wy, wz); remap[index] = outIndex;
+        if (withAttributes) sourceIndex.push(index);
         return outIndex;
       };
       for (let at = start; at < end; at += 3) {
-        const group = geo.groups?.find(g => at >= g.start && at < g.start + g.count), materialIndex = Array.isArray(node.material) ? (group?.materialIndex ?? 0) : 0;
+        let materialIndex = 0;
+        if (groups) { const group = groups.find(g => at >= g.start && at < g.start + g.count); materialIndex = group?.materialIndex ?? 0; }
         if (materials[materialIndex]?.visible === false) continue;
-        if (++total > maxTriangles) throw new Error(`Snapshot exceeds ${maxTriangles.toLocaleString()} triangles; select fewer meshes`);
-        let ids = [0, 1, 2].map(j => read(ix ? ix.getX(at + j) : at + j)); if (mirrored(matrix)) ids = [ids[0], ids[2], ids[1]];
-        indices.push(...ids); materialIds.push(materialIndex);
-        if (withAttributes) triangles.push(ids.map(i => ({ ...extra[i] })));
+        if (++total > maxTriangles) throw new Error(limitMessage ?? `Snapshot exceeds ${maxTriangles.toLocaleString('en-US')} triangles; select fewer meshes`);
+        const a = read(ix ? ix.getX(at) : at), b = read(ix ? ix.getX(at + 1) : at + 1), c = read(ix ? ix.getX(at + 2) : at + 2);
+        if (flip) indices.push(a, c, b); else indices.push(a, b, c);
+        materialIds.push(materialIndex);
       }
-      if (indices.length) output.push({ id: `${id}:${instance}`, name: node.name || 'Mesh', positions, indices, triangles, materialIds, materials: withAttributes ? materials : undefined, geometry: withAttributes ? geo : undefined });
+      if (indices.length) output.push({ id: `${id}:${instance}`, name: node.name || 'Mesh', positions, indices, materialIds, ...(withAttributes ? { materials, geometry: geo, sourceIndex, instance, instanceColor: node.instanceColor } : {}) });
     }
   }
   if (!output.length) throw new Error('No selected visible geometry');
