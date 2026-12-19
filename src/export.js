@@ -2,16 +2,19 @@ import * as THREE from 'three';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { geometryGlb, parseGlb } from './glb.js';
 import { snapshot, visibleMeshes } from './snapshot.js';
-import { painted3mf } from './paint-adapter.js';
+import { painted3mf, coloredStlZip } from './paint-adapter.js';
+import { printStl } from './print.js';
 
 export const formatNotes = {
   glb: 'A plain GLB is returned byte for byte. Meshopt-compressed or quantized sources, including .meshy, are decoded to standard float geometry so slicers and older importers can read them. Regenerated GLBs preserve supported scene data and clips, not every custom extension.',
   gltf: 'Self-contained glTF with standard float geometry, supported clips and embedded resources. Unknown extensions may not survive regeneration.',
   obj: 'Geometry and UVs only. This exporter does not produce an MTL or texture package; animations are omitted.',
-  stl: 'Geometry only; no colors, textures or animation. STL does not record units. The most widely accepted format for slicers.',
+  stl: 'Geometry only; no colors, textures or animation. STL does not record units, so print-ready output is written in millimeters at the size below. The most widely accepted format for slicers.',
   ply: 'Static geometry, normals and supported vertex colors; no image textures or animation.',
   usdz: 'Static export. Basic/Phong materials are approximated as PBR. This build rejects unsupported groups, rigs and vertex colors rather than silently dropping them.',
-  '3mf': 'Painted static snapshot, up to 16 filament regions and 1,000,000 triangles. Prusa 2 / Bambu paint encoding. Choose units and assign printer/filament slots in the slicer. Not mesh repair.'
+  '3mf': 'Painted static snapshot, up to 16 filament regions and 1,000,000 triangles. Prusa 2 / Bambu paint encoding, sized in millimeters and placed on the bed. Assign filament slots in the slicer. Not mesh repair.',
+  '3mf-parts': 'One object with a separate body per color, each assigned its own filament, for slicers or workflows that do not use paint data. The first body is the whole model in the most-used color; the others are closed skins of the chosen depth that override it. Thin features can make skins overlap. Not mesh repair.',
+  'stl-parts': 'ZIP with one STL per color, in millimeters and already aligned. Load them together as one multi-part object (for example Luban or Cura), keep the numbered order, and give each file its extruder. Bodies are built as in the per-color 3MF.'
 };
 // Displayed-geometry snapshots are plain arrays of floats; this bounds their memory.
 export const GEOMETRY_LIMIT = 5000000;
@@ -48,7 +51,9 @@ export function download(data, name, type = 'application/octet-stream') {
   const url = URL.createObjectURL(blob), a = document.createElement('a'); a.href = url; a.download = name;
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
-export async function exportModel(asset, { format = 'glb', mode = 'original', painted, paintedRoot, geometryRoot, scale = 1000, slicer = 'prusa' } = {}) {
+export const PAINT_ONLY = new Set(['3mf', '3mf-parts', 'stl-parts']);
+export const fileExtension = format => ({ '3mf-parts': '3mf', 'stl-parts': 'zip' })[format] ?? format;
+export async function exportModel(asset, { format = 'glb', mode = 'original', painted, paintedRoot, geometryRoot, scale = 1000, slicer = 'prusa', bed, depthMm, printReady = false } = {}) {
   if (!asset?.object) throw new Error('No model loaded');
   if (mode === 'geometry') {
     if (format !== 'glb') throw new Error('Geometry snapshot exports GLB. Reopen that GLB to convert to other formats.');
@@ -56,9 +61,10 @@ export async function exportModel(asset, { format = 'glb', mode = 'original', pa
     return geometryGlb(snapshot(geometryRoot ?? asset.object, { maxTriangles: GEOMETRY_LIMIT, limitMessage: `The displayed geometry has more than ${limit} triangles, the snapshot limit. Export the original asset instead.` }), GEOMETRY_LIMIT);
   }
   if (mode === 'painted' && (!painted || !paintedRoot)) throw new Error('Generate a painted snapshot first');
-  if (format === '3mf') {
-    if (mode !== 'painted') throw new Error('3MF requires the painted snapshot');
-    return painted3mf(painted, scale, slicer);
+  if (PAINT_ONLY.has(format)) {
+    if (mode !== 'painted') throw new Error('This format requires the painted snapshot');
+    if (format === 'stl-parts') return coloredStlZip(painted, scale, { bed, depthMm });
+    return painted3mf(painted, scale, slicer, { bed, parts: format === '3mf-parts', depthMm });
   }
   const root = mode === 'painted' ? paintedRoot : asset.object;
   const clips = mode === 'painted' ? [] : asset.animations;
@@ -74,7 +80,7 @@ export async function exportModel(asset, { format = 'glb', mode = 'original', pa
     } finally { restore(); }
   }
   if (format === 'obj') { const { OBJExporter } = await import('three/addons/exporters/OBJExporter.js'); return new OBJExporter().parse(root); }
-  if (format === 'stl') { const { STLExporter } = await import('three/addons/exporters/STLExporter.js'); return new STLExporter().parse(root, { binary: true }); }
+  if (format === 'stl') { const { STLExporter } = await import('three/addons/exporters/STLExporter.js'); const stl = new STLExporter().parse(root, { binary: true }); return printReady ? printStl(stl, scale, bed) : stl; }
   if (format === 'ply') { const { PLYExporter } = await import('three/addons/exporters/PLYExporter.js'); return new Promise((resolve, reject) => { try { new PLYExporter().parse(root, resolve, { binary: false }); } catch (e) { reject(e); } }); }
   if (format === 'usdz') {
     const nodes = visibleMeshes(root); if (!nodes.length) throw new Error('No visible mesh for USDZ');

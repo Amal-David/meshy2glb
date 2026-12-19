@@ -4,7 +4,8 @@ import { FORMATS, extension, importUrl } from './input.js';
 import { loadModel } from './model-loader.js';
 import { workerJob } from './jobs.js';
 import { makePaintInput, paintTransfer, paintedScene } from './paint-adapter.js';
-import { exportModel, download, formatNotes } from './export.js';
+import { exportModel, download, formatNotes, PAINT_ONLY, fileExtension } from './export.js';
+import { PRINTERS, MAX_COLORS, printerById, colorLimit, colorAdvice, printSize, fitsBed, fitScale, bounds } from './print.js';
 
 const $ = id => document.getElementById(id);
 let viewer, asset = null, painted = null, paintRoot = null, generation = 0, controller = null, exportBusy = false, working = false;
@@ -33,7 +34,7 @@ function commit(next) {
   $('animation').replaceChildren(new Option('Stopped', ''));
   (next.animations ?? []).forEach((c, i) => $('animation').add(new Option(`${c.name || `Clip ${i + 1}`} · ${c.duration.toFixed(1)} s`, String(i))));
   $('animation-row').hidden = !next.animations?.length;
-  $('export-content').value = 'original'; $('format-select').value = 'glb'; updateExport();
+  extents.clear(); $('export-content').value = 'original'; $('format-select').value = 'glb'; updateExport();
   status('Model ready. Original source and preview are kept separate.', 'success');
 }
 async function openFiles(fileList) {
@@ -91,7 +92,7 @@ async function generatePaint(usePalette = false) {
     status('Tracing color boundaries and optimizing paint labels…');
     const result = await workerJob('./paint-worker.js', { ...input, options: { count: Number($('color-count').value), levels: Number($('paint-detail').value), strength: Number($('cleanup').value), palette: customPalette } }, { signal, transfer: paintTransfer(input) });
     if (!current() || asset !== source) return;
-    const next = paintedScene(result); viewer.loadObject(next); cleanPaint(); painted = result; paintRoot = next;
+    const next = paintedScene(result); viewer.loadObject(next); cleanPaint(); painted = result; paintRoot = next; extents.delete('painted');
     result.palette.forEach((color, i) => { const swatch = document.createElement('input'); swatch.type = 'color'; swatch.value = '#' + color.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join(''); swatch.setAttribute('aria-label', `Palette color ${i + 1}`); $('palette').append(swatch); });
     $('repaint-btn').hidden = false; $('original-btn').disabled = false; $('export-content').options[1].disabled = false; $('export-content').value = 'painted'; $('animation').value = ''; updateExport();
     const r = result.report;
@@ -101,12 +102,58 @@ async function generatePaint(usePalette = false) {
 }
 $('paint-btn').onclick = () => generatePaint(); $('repaint-btn').onclick = () => generatePaint(true);
 $('original-btn').onclick = () => { if (asset) viewer.loadObject(asset.object); };
+// Printer choice: caps the colors a fixed-slot printer can load and sizes the bed check.
+const printer = () => printerById($('printer').value);
+for (const item of PRINTERS) $('printer').add(new Option(item.name, item.id));
+function updatePrinter() {
+  const item = printer(), limit = colorLimit(item), count = $('color-count');
+  count.max = String(limit); if (Number(count.value) > limit) count.value = String(limit);
+  $('printer-note').textContent = colorAdvice(item, Number(count.value) || 0); $('printer-note').hidden = !item;
+}
+$('printer').onchange = () => {
+  const item = printer(); if (item) $('slicer-target').value = item.slicer;
+  try { localStorage.setItem('printer', $('printer').value); } catch { /* Storage may be unavailable; the choice then lasts for this visit. */ }
+  updatePrinter(); updateSize();
+};
+$('color-count').addEventListener('input', updatePrinter);
+try { const saved = localStorage.getItem('printer'); if (printerById(saved)) { $('printer').value = saved; $('slicer-target').value = printer().slicer; } } catch { /* No saved choice. */ }
+// Extent in model units ([x, y, z], Y up) of what the current export would write.
+const extents = new Map();
+function modelExtent() {
+  const mode = $('export-content').value === 'painted' && painted ? 'painted' : 'original';
+  if (!extents.has(mode)) {
+    if (mode === 'painted') extents.set(mode, bounds(painted.positions).extent);
+    else { const box = new THREE.Box3().setFromObject(asset.object); extents.set(mode, box.isEmpty() ? [0, 0, 0] : box.getSize(new THREE.Vector3()).toArray()); }
+  }
+  return extents.get(mode);
+}
+const millimeters = value => value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
+const tidy = value => String(Number(value.toPrecision(6)));
+function updateSize(from) {
+  if (!asset || $('scale-row').hidden || $('size-rows').hidden) return;
+  const extent = modelExtent(), item = printer();
+  if (from === 'height' && extent[1] > 0 && Number($('print-height').value) > 0) $('print-scale').value = tidy(Number($('print-height').value) / extent[1]);
+  const scale = Number($('print-scale').value), valid = Number.isFinite(scale) && scale > 0;
+  if (from !== 'height' && valid && extent[1] > 0) $('print-height').value = tidy(extent[1] * scale);
+  $('fit-btn').hidden = !item || !(extent[1] > 0);
+  if (!valid) { $('print-size').textContent = 'Enter a height or a scale above zero.'; return; }
+  const size = printSize(extent, scale), text = `Print size: ${size.map(millimeters).join(' × ')} mm (X × Y × Z).`;
+  if (!item) $('print-size').textContent = `${text} Choose a printer under Texture to paint to check the fit.`;
+  else if (fitsBed(size, item.bed)) $('print-size').textContent = `${text} Fits ${item.name} (${item.bed.join(' × ')} mm).`;
+  else $('print-size').textContent = `${text} Too large for ${item.name} (${item.bed.join(' × ')} mm): the tallest that fits is ${millimeters(extent[1] * fitScale(extent, item.bed))} mm.`;
+  $('print-size').dataset.kind = item && !fitsBed(size, item.bed) ? 'error' : '';
+}
+$('print-height').oninput = () => updateSize('height'); $('print-scale').oninput = () => updateSize('scale'); $('print-ready').onchange = () => updateExport();
+$('fit-btn').onclick = () => { const item = printer(); if (!item || !asset) return; $('print-scale').value = tidy(fitScale(modelExtent(), item.bed) * 0.999); updateSize('scale'); };
 function updateExport() {
-  const mode = $('export-content').value, format = $('format-select').value;
-  $('scale-row').hidden = format !== '3mf';
+  const mode = $('export-content').value, format = $('format-select').value, paintOnly = PAINT_ONLY.has(format);
+  $('scale-row').hidden = !(paintOnly || format === 'stl');
+  $('slicer-row').hidden = format === 'stl' || format === 'stl-parts'; $('print-ready-row').hidden = format !== 'stl'; $('depth-row').hidden = format !== '3mf-parts' && format !== 'stl-parts';
+  $('size-rows').hidden = format === 'stl' && !$('print-ready').checked;
   $('export-note').textContent = mode === 'geometry' ? 'Visible displayed geometry at the current pose, baked into world space as plain float positions. GLB only, up to 5,000,000 triangles; textures, normals, rigs and animation are not retained.' : formatNotes[format];
-  for (const option of $('format-select').options) option.disabled = (mode === 'geometry' && option.value !== 'glb') || (option.value === '3mf' && mode !== 'painted');
-  if ($('format-select').selectedOptions[0]?.disabled) { $('format-select').value = 'glb'; updateExport(); }
+  for (const option of $('format-select').options) option.disabled = (mode === 'geometry' && option.value !== 'glb') || (PAINT_ONLY.has(option.value) && mode !== 'painted');
+  if ($('format-select').selectedOptions[0]?.disabled) { $('format-select').value = 'glb'; updateExport(); return; }
+  updateSize();
 }
 $('export-content').onchange = () => { if ($('export-content').value === 'painted' && paintRoot) viewer.loadObject(paintRoot); if ($('export-content').value === 'original' && asset) viewer.loadObject(asset.object); updateExport(); };
 $('format-select').onchange = updateExport;
@@ -117,9 +164,10 @@ $('download-btn').onclick = async () => {
   const name = source.name.replace(/\.[^.]*$/, '').split(/[\\/]/).pop().replace(/[\x00-\x1f<>:"|?*]/g, '_') || 'model';
   try {
     status(`Exporting ${mode} as ${format.toUpperCase()}…`);
-    const payload = await exportModel(source, { format, mode, painted, paintedRoot: paintRoot, geometryRoot: viewer.currentModel, scale: Number($('print-scale').value), slicer: $('slicer-target').value });
-    download(payload, `${name}${mode === 'original' ? '' : '-' + mode}.${format}`);
-    status(`Export generated: ${name}.${format}. Review the stated format limitations.`, 'success');
+    const payload = await exportModel(source, { format, mode, painted, paintedRoot: paintRoot, geometryRoot: viewer.currentModel, scale: Number($('print-scale').value), slicer: $('slicer-target').value, bed: printer()?.bed, depthMm: Number($('color-depth').value), printReady: $('print-ready').checked });
+    const file = `${name}${mode === 'original' ? '' : '-' + mode}${format.endsWith('-parts') ? '-parts' : ''}.${fileExtension(format)}`;
+    download(payload, file);
+    status(`Export generated: ${file}. Review the stated format limitations.`, 'success');
   } catch (e) { status(e.message, 'error'); }
   finally { exportBusy = false; busy(false); }
 };
@@ -130,4 +178,4 @@ $('sample-btn').onclick = () => job(async () => {
   const object = new THREE.Group(); object.add(new THREE.Mesh(new THREE.BoxGeometry(1,1,1), new THREE.MeshStandardMaterial({ map, roughness: 0.8 })));
   commit({ object, type:'sample', name:'paint-sample.glb', triangles:12, animations:[], resources:{dispose() {}} });
 });
-updateExport();
+updatePrinter(); updateExport();

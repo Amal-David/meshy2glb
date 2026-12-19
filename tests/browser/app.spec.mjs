@@ -79,3 +79,24 @@ test('quantized GLB exports as standard float geometry in GLB and glTF',async({p
  const gltf=JSON.parse((await downloaded(page,'gltf')).bytes.toString());expect(gltf.extensionsUsed??[]).not.toContain('KHR_mesh_quantization');expect(gltf.accessors[gltf.meshes[0].primitives[0].attributes.POSITION].componentType).toBe(5126);
  const stl=await downloaded(page,'stl');expect(stl.bytes.readUInt32LE(80)).toBe(1);
 });
+test('printer preset caps colors, sizes the print in millimeters and exports one body per color',async({page})=>{
+ await page.locator('#sample-btn').click();await expect(page.locator('#model-info')).toContainText('paint-sample');
+ await page.locator('#printer').selectOption('snapmaker-j1');await expect(page.locator('#color-count')).toHaveValue('2');await expect(page.locator('#printer-note')).toContainText('capped at 2');
+ await page.locator('#printer').selectOption('bambu-a1-mini');await page.locator('#color-count').fill('3');await page.locator('#paint-btn').click();
+ await expect(page.locator('#paint-report')).toContainText('triangles',{timeout:60000});await expect(page.locator('#palette input')).toHaveCount(3);
+ await page.locator('#format-select').selectOption('3mf');await expect(page.locator('#slicer-target')).toHaveValue('bambu');
+ await page.locator('#print-height').fill('500');await expect(page.locator('#print-scale')).toHaveValue('500');await expect(page.locator('#print-size')).toContainText('Too large for Bambu Lab A1 mini');
+ await page.locator('#fit-btn').click();await expect(page.locator('#print-size')).toContainText('Fits Bambu Lab A1 mini');expect(Number(await page.locator('#print-height').inputValue())).toBeCloseTo(179.82,1);
+ await page.locator('#print-height').fill('60');await expect(page.locator('#print-size')).toContainText('60.0 × 60.0 × 60.0 mm');
+ const {readDocument}=await import('../../src/vendor/three-mf/index.js');
+ const painted=await downloaded(page,'3mf','painted'),paintDoc=readDocument(new Uint8Array(painted.bytes),'paint.3mf'),xs=paintDoc.objects[0].parts[0].mesh.vertices.filter((_,i)=>i%3===0),zs=paintDoc.objects[0].parts[0].mesh.vertices.filter((_,i)=>i%3===2);
+ expect(Math.min(...zs)).toBeCloseTo(0,4);expect(Math.max(...zs)).toBeCloseTo(60,4);expect(Math.min(...xs)).toBeCloseTo(60,4);expect(Math.max(...xs)).toBeCloseTo(120,4);
+ const parts=await downloaded(page,'3mf-parts','painted');expect(parts.name).toBe('paint-sample-painted-parts.3mf');
+ const doc=readDocument(new Uint8Array(parts.bytes),'parts.3mf');expect(doc.objects[0].parts.length).toBe(3);expect(new Set(doc.objects[0].parts.map(p=>p.defaultRegion)).size).toBe(3);
+ const zip=await downloaded(page,'stl-parts','painted');expect(zip.name).toBe('paint-sample-painted-parts.zip');expect(zip.bytes.subarray(0,2).toString()).toBe('PK');expect(zip.bytes.toString('latin1')).toContain('01-base-');
+ const stl=await downloaded(page,'stl');let low=Infinity,high=-Infinity;for(let t=0;t<stl.bytes.readUInt32LE(80);t++)for(let c=0;c<3;c++){const z=stl.bytes.readFloatLE(84+t*50+12+c*12+8);low=Math.min(low,z);high=Math.max(high,z);}
+ expect(low).toBeCloseTo(0,4);expect(high).toBeCloseTo(60,3);
+ await page.locator('#print-ready').uncheck();await expect(page.locator('#size-rows')).toBeHidden();const raw=await downloaded(page,'stl');expect(Math.abs(raw.bytes.readFloatLE(84+12))).toBeCloseTo(0.5,5);
+ await page.locator('#export-content').selectOption('painted');await page.locator('#format-select').selectOption('3mf-parts');await page.screenshot({path:'test-results/print-workflow.png',fullPage:true});
+ await page.reload();await expect(page.locator('#printer')).toHaveValue('bambu-a1-mini');
+});

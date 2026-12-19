@@ -37,6 +37,7 @@ Conversion runs in your browser. Models are not uploaded anywhere, and there is 
 - **Inspect the model.** Orbit camera, wireframe, auto-rotate, exposure and lighting sliders, background presets and animation-clip preview.
 - **Export.** GLB, glTF, OBJ, STL, PLY and USDZ. The app shows what each format keeps and drops before you export.
 - **Texture to paint (experimental).** Reduce a textured model to 2–16 colors and export a painted 3MF for PrusaSlicer 2, Bambu Studio or OrcaSlicer.
+- **Print preparation.** Pick your printer (Bambu Lab, Snapmaker or Prusa presets) to cap the colors at what it can load, set the print height in millimeters, check the model against the build volume, and export one body per color for slicers that do not read paint data.
 - **Chrome extension (optional).** Save the visible geometry from a Three.js viewer on a page you are allowed to export from.
 
 ## Quick start
@@ -69,10 +70,12 @@ Files up to 256 MiB are accepted. The app opens one model at a time; it is not a
 | GLB | Original bytes when available; otherwise regenerated scene data and animation clips. |
 | glTF | Self-contained file with embedded resources and supported clips. |
 | OBJ | Geometry and UVs. No `.mtl`, textures or animation. |
-| STL | Geometry only. Binary STL, no units recorded. |
+| STL | Geometry only. Binary STL. **Print-ready** (on by default) writes millimeters at the chosen size, Z up and resting on the bed; turn it off for the model's own units and axes. |
 | PLY | Geometry, normals and vertex colors. No image textures. |
 | USDZ | Static model for AR Quick Look. Rejects rigged, instanced, multi-material and vertex-colored meshes instead of exporting them incorrectly. |
-| Painted 3MF | Only for a painted snapshot. Up to 16 filament regions. |
+| Painted 3MF | Only for a painted snapshot. Up to 16 filament regions, sized in millimeters and placed on the bed. |
+| 3MF, one body per color | Only for a painted snapshot. One object with a separate body per color, each assigned its own filament. |
+| STL per color (ZIP) | Only for a painted snapshot. One aligned STL per color, in millimeters. |
 
 ## Usage
 
@@ -112,10 +115,35 @@ This turns a textured model into a small set of flat color regions that a multi-
 2. In **Texture to paint**, set **Colors** (2–16), **Detail** (existing faces, or 64–512 px) and **Edge-aware cleanup**.
 3. Click **Generate paint**. Use **View original** to compare.
 4. Optionally click a swatch to change a color, then **Apply edited palette**.
-5. In **Export**, choose **Painted static snapshot** and **Painted 3MF**. Pick the **Slicer encoding** (PrusaSlicer 2, Bambu Studio or OrcaSlicer) and **Millimeters per model unit**.
+5. In **Export**, choose **Painted static snapshot** and **Painted 3MF**. Pick the **Slicer encoding** (PrusaSlicer 2, Bambu Studio or OrcaSlicer / Snapmaker Orca) and set the **Height (mm)** you want to print.
 6. Open the 3MF in your slicer and assign filaments to each color.
 
-The default scale is 1000 mm per unit because glTF uses meters. Change it if your model uses other units.
+### Printer presets and print size
+
+Choose a **Printer** at the top of the paint panel. The choice is remembered for your next visit.
+
+| Preset | Build volume (mm) | Colors |
+| --- | --- | --- |
+| Bambu Lab X1 / P1 / P2S / A1 | 256 × 256 × 256 | 4 per AMS; more colors need more AMS units |
+| Bambu Lab A1 mini | 180 × 180 × 180 | 4 (AMS lite) |
+| Bambu Lab H2S | 340 × 320 × 340 | 4 per AMS |
+| Snapmaker U1 | 270 × 270 × 270 | 4 toolheads |
+| Snapmaker J1 / J1s | 300 × 200 × 200 | 2 extruders |
+| Snapmaker Artisan (dual extrusion) | 400 × 400 × 400 | 2 extruders |
+| Prusa MK4 / MK3 with MMU3 | 250 × 210 × 220 | 5 |
+| Prusa XL (five toolheads) | 360 × 360 × 360 | 5 |
+
+A preset does three things. It caps **Colors** where the printer has a fixed number of toolheads or extruders, and for AMS printers tells you how many AMS units your color count needs. It selects the matching slicer encoding. And it checks the print size against the build volume: the export panel shows the size in millimeters, says whether it fits, and **Fit to printer** scales the model to the largest size that does.
+
+**Height (mm)** and **Millimeters per model unit** are two views of the same setting; change either. The default scale is 1000 mm per unit because glTF uses meters. Painted 3MF, the per-color exports and print-ready STL are written Z up and resting on the bed, centered on the bed when a printer is chosen.
+
+### One body per color
+
+Snapmaker Luban, Cura and other slicers do not read the paint data in a painted 3MF. For those, export **3MF, one body per color** or **STL per color (ZIP)** instead.
+
+The first body is the whole model in the color that covers the most area. Every other color becomes a closed skin, **Color depth (mm)** thick, that sits inside the first body and overrides it where the color was painted. In the 3MF each body is already assigned its own filament. For the STL ZIP, load all the files together as one multi-part object, keep the numbered order, and give each file its extruder.
+
+On thin features, where the model is thinner than twice the color depth, skins from opposite sides can overlap; reduce the depth if that happens. These exports have been checked for closed, correctly oriented bodies and against the 3MF reader, but not yet in every slicer, so preview the sliced result before printing.
 
 Painting accepts models of up to 500,000 visible triangles and produces at most 1,000,000. A larger model needs reducing first, for example with Meshy's remesh or Blender's Decimate modifier; the other exports do not have this limit.
 
@@ -168,7 +196,7 @@ The decoder was written from reverse engineering; it does not ship Meshy's WASM.
 - Model files are processed in the browser and never uploaded.
 - **Open URL** sends requests with cookies and referrer turned off. It contacts the host in the URL, any host that host redirects to, and the host serving the model's companion files. For a Meshy page it first asks Meshy's public task endpoint for the model, then downloads the model from the host that endpoint returns, which can be a different server such as a CDN.
 - The page loads Three.js `0.169.0` from a CDN, so the first visit needs a network connection.
-- No analytics or session recording.
+- No analytics or session recording. The only thing stored in your browser is the printer you picked, in local storage.
 
 Only convert or export models you own or have permission to use.
 
@@ -189,7 +217,8 @@ Only convert or export models you own or have permission to use.
 | "Unsupported .meshy version" | The file uses a newer container than this decoder knows. Please open an issue. |
 | Nothing works when running locally | WebCrypto needs a secure origin. Serve over `http://localhost` (as `./start.sh` does) or HTTPS, not `file://` or a LAN IP. |
 | USDZ export is refused | The model has rigs, instancing, multiple materials or vertex colors. Export GLB instead. |
-| A 3MF prints at the wrong size | Set **Millimeters per model unit** to match the model's units before exporting. |
+| A 3MF or STL prints at the wrong size | Set **Height (mm)** in the export panel before exporting; the panel shows the resulting print size. |
+| The colors are missing in Luban or Cura | Those slicers do not read paint data. Export **3MF, one body per color** or **STL per color (ZIP)**. |
 
 ## Development
 
@@ -237,6 +266,8 @@ src/
   binary-cut.js            Min-cut solver for two-color cleanup
   contours.js, surface.js  Splits the mesh along color boundaries
   paint-adapter.js         Three.js and 3MF output for painted models
+  print.js                 Printer presets, millimeter sizing, bed placement, per-color bodies
+  print-3mf.js             Fast 3MF writer for large models
   vendor/three-mf/         3MF writer from Texture2Paint (MIT)
 extension/                 Chrome extension source
 scripts/                   Extension build, benchmark, Pages check

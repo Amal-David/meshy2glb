@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { snapshot, attribute } from './snapshot.js';
 import { srgbToLinear, PAINT_LIMITS } from './paint-core.js';
-import { VertexIndex } from './vertex-index.js';
+import { weld, bounds, placement, placed, splitByColor, stlBytes, zip } from './print.js';
 
 export function makePaintInput(root) {
   const limit = PAINT_LIMITS.input.toLocaleString('en-US');
@@ -69,24 +69,29 @@ export function paintedScene(result) {
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(positions, 3)); geo.setAttribute('color', new THREE.BufferAttribute(colors, 3)); geo.computeVertexNormals();
   group.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide }))); return group;
 }
-export async function painted3mf(result, unitsPerModelUnit = 1000, slicer = 'prusa') {
+const hex = color => '#' + color.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
+function checkScale(unitsPerModelUnit) {
   if (!Number.isFinite(unitsPerModelUnit) || unitsPerModelUnit <= 0 || unitsPerModelUnit > 1e6) throw new Error('Choose a valid millimeters-per-model-unit scale');
-  const { createDocument, writeDocument, identity, getTarget } = await import('./vendor/three-mf/index.js');
-  const weld = new VertexIndex(result.labels.length), vertices = [], indices = [], paint = [], p = result.positions;
-  for (let i = 0; i < result.labels.length; i++) {
-    const ids = [0, 0, 0];
-    for (let j = 0; j < 3; j++) {
-      // Never weld across separate source objects/instances.
-      const at = i * 9 + j * 3, known = weld.count, id = weld.id(result.faceGroups[i], p[at], p[at + 1], p[at + 2]);
-      if (id === known) vertices.push(p[at] * unitsPerModelUnit, -p[at + 2] * unitsPerModelUnit, p[at + 1] * unitsPerModelUnit);
-      ids[j] = id;
-    }
-    if (ids[0] === ids[1] || ids[1] === ids[2] || ids[0] === ids[2]) throw new Error('Degenerate paint triangle cannot be exported');
-    indices.push(ids[0], ids[1], ids[2]); paint.push({ region: result.labels[i] + 1 });
-  }
-  const palette = result.palette.map(c => '#' + c.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join(''));
-  const document = createDocument([{ id: 'model', name: 'Painted model', printable: true, transform: identity(), overrides: {}, parts: [{ id: 'model/paint', name: 'Painted surface', kind: 'ModelPart', mesh: { vertices, triangles: indices }, paint, transform: identity(), overrides: {} }] }], palette);
+}
+// Bodies in millimetres, one per colour, placed on the bed. depthMm is the skin thickness.
+export function colorBodies(result, unitsPerModelUnit = 1000, { bed, depthMm = 1.2 } = {}) {
+  checkScale(unitsPerModelUnit);
+  if (!Number.isFinite(depthMm) || depthMm <= 0 || depthMm > 1000) throw new Error('Choose a color depth between 0 and 1000 mm');
+  const welded = weld(result), place = placement(bounds(welded.positions), unitsPerModelUnit, bed);
+  return splitByColor(result, depthMm / unitsPerModelUnit, welded).map((body, i) => ({ ...body, color: hex(result.palette[body.label]), name: `${String(i + 1).padStart(2, '0')}-${body.base ? 'base' : 'color'}-${hex(result.palette[body.label]).slice(1)}`, vertices: placed(body.vertices, place) }));
+}
+export function coloredStlZip(result, unitsPerModelUnit, options) {
+  return zip(colorBodies(result, unitsPerModelUnit, options).map(body => ({ name: body.name + '.stl', bytes: stlBytes(body.vertices, body.triangles) })));
+}
+export async function painted3mf(result, unitsPerModelUnit = 1000, slicer = 'prusa', { bed, parts = false, depthMm } = {}) {
+  checkScale(unitsPerModelUnit);
   if (!['prusa','bambu','orca'].includes(slicer)) throw new Error('Unsupported slicer target');
-  const target = getTarget(slicer);
-  return writeDocument(document, { mode: 'create', target: target.id }).bytes;
+  const { write3mf } = await import('./print-3mf.js'), palette = result.palette.map(hex);
+  if (parts) return write3mf(colorBodies(result, unitsPerModelUnit, { bed, depthMm }).map(body => ({ name: body.name, vertices: body.vertices, triangles: body.triangles, defaultRegion: body.label + 1 })), palette, slicer);
+  const { ids, positions } = weld(result), regions = new Uint8Array(result.labels.length);
+  for (let i = 0; i < regions.length; i++) {
+    if (ids[i * 3] === ids[i * 3 + 1] || ids[i * 3 + 1] === ids[i * 3 + 2] || ids[i * 3] === ids[i * 3 + 2]) throw new Error('Degenerate paint triangle cannot be exported');
+    regions[i] = result.labels[i] + 1;
+  }
+  return write3mf([{ name: 'Painted surface', vertices: placed(positions, placement(bounds(positions), unitsPerModelUnit, bed)), triangles: ids, regions }], palette, slicer);
 }
