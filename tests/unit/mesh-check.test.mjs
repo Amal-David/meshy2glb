@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkMesh } from '../../src/mesh-check.js';
+import { checkMesh, describeMesh } from '../../src/mesh-check.js';
 
 const faces = [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]];
 const cube = (shift = 0, triangles = faces) => ({ positions: [[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1],[1,0,1],[1,1,1],[0,1,1]].flatMap(([x, y, z]) => [x + shift, y, z]), indices: triangles.flat() });
@@ -55,9 +55,16 @@ test('the drawing limit trims what is drawn, never the counts', () => {
   assert.equal(checkMesh([cube(0, faces.slice(1))], 0).closed, false);
 });
 
-test('inside-out solids have a negative volume; collapsed triangles are ignored', () => {
+test('an inward piece among outward ones withholds the volume instead of being subtracted', () => {
+  const inside = cube(5, faces.map(([a, b, c]) => [a, c, b])), result = checkMesh([cube(), inside]);
+  assert.deepEqual([result.closed, result.pieces, result.inward, result.volume], [true, 2, 1, null]);
+  assert.match(describeMesh(result), /1 piece faces inward/);
+  assert.ok(Math.abs(checkMesh([cube(), cube(5)]).volume - 2) < 1e-9);
+});
+
+test('inside-out solids are reported; collapsed triangles are ignored', () => {
   const inward = checkMesh([cube(0, faces.map(([a, b, c]) => [a, c, b]))]);
-  assert.equal(inward.closed, true); assert.ok(Math.abs(inward.volume + 1) < 1e-12);
+  assert.deepEqual([inward.closed, inward.inward, inward.volume], [true, 1, null]); assert.match(describeMesh(inward), /point inward/);
   assert.deepEqual(summary(checkMesh([cube(0, [...faces, [0, 0, 1]])])), sound);
   assert.equal(checkMesh([cube(0, [[0, 0, 1]])]).closed, false);
 });
