@@ -3,7 +3,8 @@ import { clone } from 'three/addons/utils/SkeletonUtils.js';
 import { geometryGlb, parseGlb } from './glb.js';
 import { snapshot, visibleMeshes } from './snapshot.js';
 import { painted3mf, coloredStlZip } from './paint-adapter.js';
-import { printStl } from './print.js';
+import { bounds, placed, placement, printStl } from './print.js';
+import { weldMeshes } from './vertex-index.js';
 
 export const formatNotes = {
   glb: 'A plain GLB is returned byte for byte. Meshopt-compressed or quantized sources, including .meshy, are decoded to standard float geometry so slicers and older importers can read them. Regenerated GLBs preserve supported scene data and clips, not every custom extension.',
@@ -12,6 +13,7 @@ export const formatNotes = {
   stl: 'Geometry only; no colors, textures or animation. STL does not record units, so print-ready output is written in millimeters at the size below. The most widely accepted format for slicers.',
   ply: 'Static geometry, normals and supported vertex colors; no image textures or animation.',
   usdz: 'Static export. Basic/Phong materials are approximated as PBR. This build rejects unsupported groups, rigs and vertex colors rather than silently dropping them.',
+  '3mf-plain': 'Geometry only, in one color. Unlike STL it records millimeters, so the size below is what the slicer opens. No textures or animation.',
   '3mf': 'Painted static snapshot, up to 16 filament regions and 1,000,000 triangles. Prusa 2 / Bambu paint encoding, sized in millimeters and placed on the bed. Assign filament slots in the slicer. Not mesh repair.',
   '3mf-parts': 'One object with a separate body per color, each assigned its own filament, for slicers or workflows that do not use paint data. The first body is the whole model in the most-used color; the others are closed skins of the chosen depth that override it. Thin features can make skins overlap. Not mesh repair.',
   'stl-parts': 'ZIP with one STL per color, in millimeters and already aligned. Load them together as one multi-part object (for example Luban or Cura), keep the numbered order, and give each file its extruder. Bodies are built as in the per-color 3MF.'
@@ -52,7 +54,17 @@ export function download(data, name, type = 'application/octet-stream') {
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 export const PAINT_ONLY = new Set(['3mf', '3mf-parts', 'stl-parts']);
-export const fileExtension = format => ({ '3mf-parts': '3mf', 'stl-parts': 'zip' })[format] ?? format;
+// Formats sized in millimeters.
+export const SIZED = new Set(['stl', '3mf-plain', ...PAINT_ONLY]);
+export const fileExtension = format => ({ '3mf-plain': '3mf', '3mf-parts': '3mf', 'stl-parts': 'zip' })[format] ?? format;
+// Written the PrusaSlicer way, which without paint is standard 3MF that every slicer reads.
+async function plain3mf(root, scale, bed) {
+  if (!Number.isFinite(scale) || scale <= 0 || scale > 1e6) throw new Error('Choose a valid millimeters-per-model-unit scale');
+  const meshes = snapshot(root, { maxTriangles: GEOMETRY_LIMIT, limitMessage: `3MF export takes up to ${GEOMETRY_LIMIT.toLocaleString('en-US')} triangles` }), { ids, positions } = weldMeshes(meshes), triangles = [];
+  meshes.forEach(({ indices }, mesh) => { for (let i = 0; i < indices.length; i += 3) { const [a, b, c] = [0, 1, 2].map(k => ids[mesh][indices[i + k]]); if (a !== b && b !== c && c !== a) triangles.push(a, b, c); } });
+  const { write3mf } = await import('./print-3mf.js');
+  return write3mf([{ name: 'Model', vertices: placed(positions, placement(bounds(positions), scale, bed)), triangles }], ['#cccccc'], 'prusa', 'Model');
+}
 export async function exportModel(asset, { format = 'glb', mode = 'original', painted, paintedRoot, geometryRoot, scale = 1000, slicer = 'prusa', bed, depthMm, printReady = false } = {}) {
   if (!asset?.object) throw new Error('No model loaded');
   if (mode === 'geometry') {
@@ -70,6 +82,7 @@ export async function exportModel(asset, { format = 'glb', mode = 'original', pa
   const clips = mode === 'painted' ? [] : asset.animations;
   root.updateWorldMatrix(true, true);
   if (format === 'glb' && mode === 'original' && asset.sourceBuffer) { parseGlb(asset.sourceBuffer); return asset.sourceBuffer; }
+  if (format === '3mf-plain') return plain3mf(root, scale, bed);
   if (format === 'glb' || format === 'gltf') {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');
     const restore = plainGeometry(root);

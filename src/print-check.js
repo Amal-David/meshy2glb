@@ -19,6 +19,10 @@ function boxTree(corners, box) {
   return { order, leaves, low, high };
 }
 
+// What rests on the bed, and which faces need support: those tilted more than 45° past vertical.
+export const bedLevel = (low, scale) => low + 0.2 / scale;
+export const needsSupport = (rise, top, bed) => rise < -Math.SQRT1_2 - 1e-6 && top > bed;
+
 // meshes: [{ positions, indices }] in world space, closed and facing outward. scale:
 // millimeters per unit. minWall: millimeters. Faces tilted more than 45° past vertical
 // need support unless they rest on the bed. Areas are in cm² at the print size.
@@ -26,7 +30,7 @@ export function checkPrint(meshes, { scale, minWall }) {
   if (!(scale > 0) || !(minWall > 0)) throw new Error('Choose a print size and a wall thickness above zero');
   const corners = new Float64Array(meshes.reduce((sum, mesh) => sum + mesh.indices.length, 0) * 3); let write = 0;
   for (const { positions: p, indices } of meshes) for (const i of indices) { corners[write++] = p[i * 3]; corners[write++] = p[i * 3 + 1]; corners[write++] = p[i * 3 + 2]; }
-  const count = corners.length / 9, box = bounds(corners), normals = new Float64Array(count * 3), bed = box.min[1] + 0.2 / scale, reach = minWall / scale;
+  const count = corners.length / 9, box = bounds(corners), normals = new Float64Array(count * 3), bed = bedLevel(box.min[1], scale), reach = minWall / scale;
   const found = { area: 0, overhangArea: 0, thinArea: 0 }, overhang = [], thin = [], unit = scale * scale / 100;
   const areas = new Float64Array(count);
   for (let t = 0; t < count; t++) {
@@ -34,7 +38,7 @@ export function checkPrint(meshes, { scale, minWall }) {
     const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, length = Math.hypot(x, y, z); if (!length) continue;
     normals[t * 3] = x / length; normals[t * 3 + 1] = y / length; normals[t * 3 + 2] = z / length;
     areas[t] = length / 2 * unit; found.area += areas[t];
-    if (y / length < -Math.SQRT1_2 - 1e-6 && Math.max(corners[o + 1], corners[o + 4], corners[o + 7]) > bed) { found.overhangArea += areas[t]; if (overhang.length < DRAW_LIMIT) overhang.push(t); }
+    if (needsSupport(y / length, Math.max(corners[o + 1], corners[o + 4], corners[o + 7]), bed)) { found.overhangArea += areas[t]; if (overhang.length < DRAW_LIMIT) overhang.push(t); }
   }
   const { order, leaves, low, high } = boxTree(corners, box), stack = new Int32Array(64);
   // Is there an opposite wall within reach, straight in from point o on face t?

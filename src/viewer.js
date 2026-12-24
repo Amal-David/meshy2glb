@@ -75,6 +75,22 @@ export class Viewer {
     }
     this.dirty = true;
   }
+  // The next click on the model calls onPick({ point, normal }) with the face it hit; null stops waiting.
+  pick(onPick) {
+    this.stopPicking?.(); this.stopPicking = null; const canvas = this.renderer.domElement; canvas.style.cursor = onPick ? 'crosshair' : '';
+    if (!onPick) return;
+    const listeners = new AbortController(), { signal } = listeners; let from = null; this.stopPicking = () => listeners.abort();
+    canvas.addEventListener('pointerdown', event => { from = event.isPrimary && event.button === 0 ? event : null; }, { signal });
+    canvas.addEventListener('pointerup', event => {
+      // A drag turns the view.
+      if (!from || Math.hypot(event.clientX - from.clientX, event.clientY - from.clientY) > 5) return;
+      const area = canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2((event.clientX - area.left) / area.width * 2 - 1, 1 - (event.clientY - area.top) / area.height * 2), this.camera);
+      const hit = ray.intersectObject(this.currentModel).find(({ face }) => face); if (!hit) return;
+      const normal = hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)); if (normal.dot(ray.ray.direction) > 0) normal.negate();
+      this.pick(null); onPick({ point: hit.point.toArray(), normal: normal.toArray() });
+    }, { signal });
+  }
   setWireframe(on) { this.wireframe = on; eachMaterial(this.currentModel, m => m.wireframe = on); this.dirty = true; }
   setEnvIntensity(v) { this.envIntensity = v; eachMaterial(this.currentModel, m => m.envMapIntensity = v); this.dirty = true; }
   setExposure(v) { this.renderer.toneMappingExposure = v; this.dirty = true; }

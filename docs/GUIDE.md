@@ -160,7 +160,7 @@ The 3MF writer is reused from [EllsworOpan's Texture2Paint](https://github.com/E
 | Nothing works when running locally | WebCrypto needs a secure origin. Serve over `http://localhost` (as `./start.sh` does) or HTTPS, not `file://` or a LAN IP. |
 | USDZ export is refused | The model has rigs, instancing, multiple materials or vertex colors. Export GLB instead. |
 | A 3MF or STL prints at the wrong size | Set **Height (mm)** in the export panel before exporting; the panel shows the resulting print size. |
-| "This check needs a closed mesh" | Click **Repair mesh** first. If holes remain, raise **Small means under** and repair again. |
+| "This needs a closed mesh" | Click **Repair mesh** first. If holes remain, raise **Small means under** and repair again. |
 | A repair leaves holes open | They are larger than the size you set, or they run across two meshes. The status line says which. |
 | The model is too large to paint | Lower it to 500,000 triangles or fewer with **Reduce triangles**. Above 5,000,000, reduce it in another program first. |
 | The colors are missing in Luban or Cura | Those slicers do not read paint data. Export **3MF, one body per color** or **STL per color (ZIP)**. |

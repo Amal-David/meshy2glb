@@ -4,8 +4,8 @@ import { FORMATS, extension, importUrl } from './input.js';
 import { loadModel } from './model-loader.js';
 import { workerJob } from './jobs.js';
 import { makePaintInput, paintTransfer, paintedScene } from './paint-adapter.js';
-import { exportModel, download, formatNotes, PAINT_ONLY, fileExtension } from './export.js';
-import { editModel, liveClips, meshParts } from './mesh-edit.js';
+import { exportModel, download, formatNotes, PAINT_ONLY, SIZED, fileExtension } from './export.js';
+import { editModel, liveClips, meshParts, turnModel } from './mesh-edit.js';
 import { describeRepair } from './mesh-repair.js';
 import { describePrint } from './print-check.js';
 import { describeMesh } from './mesh-check.js';
@@ -18,12 +18,12 @@ try { viewer = new Viewer({ container: $('viewport') }); }
 catch { status('WebGL could not start. Try a browser with hardware acceleration enabled.', 'error'); }
 function busy(value) {
   working = value; $('cancel-btn').hidden = !value;
-  for (const id of ['download-btn', 'paint-btn', 'repaint-btn', 'repair-btn', 'reduce-btn', 'print-check-btn', 'undo-btn']) $(id).disabled = value || exportBusy;
+  for (const id of ['download-btn', 'paint-btn', 'repaint-btn', 'repair-btn', 'reduce-btn', 'print-check-btn', 'orient-btn', 'lay-btn', 'base-btn', 'undo-btn']) $(id).disabled = value || exportBusy;
 }
 async function job(action) {
   if (!viewer) return;
   if (exportBusy) { status('Finish the current export before opening or processing another model.', 'error'); return; }
-  controller?.abort(); const token = ++generation, current = new AbortController(); controller = current; busy(true);
+  stopLaying(); controller?.abort(); const token = ++generation, current = new AbortController(); controller = current; busy(true);
   try { await action(current.signal, () => token === generation); }
   catch (error) { if (token === generation) status(error.message || 'The operation failed', 'error'); }
   finally { if (token === generation) { busy(false); controller = null; } }
@@ -35,7 +35,7 @@ function commit(next) {
   status('Model ready. Original source and preview are kept separate.', 'success');
 }
 function show(next) {
-  viewer.loadObject(next.object); cleanPaint(); asset = next;
+  stopLaying(); viewer.loadObject(next.object); cleanPaint(); asset = next;
   $('empty').hidden = true;
   for (const id of ['view-tools', 'mesh-tools', 'paint-tools', 'export-tools']) $(id).hidden = false;
   $('undo-btn').hidden = !next.edited; $('export-content').options[0].text = next.edited ? 'Edited model' : 'Original asset';
@@ -43,7 +43,7 @@ function show(next) {
   $('animation').replaceChildren(new Option('Stopped', ''));
   (next.animations ?? []).forEach((c, i) => $('animation').add(new Option(`${c.name || `Clip ${i + 1}`} · ${c.duration.toFixed(1)} s`, String(i))));
   $('animation-row').hidden = !next.animations?.length;
-  extents.clear(); $('export-content').value = 'original'; $('format-select').value = 'glb'; updateExport();
+  extents.clear(); $('export-content').value = 'original'; if (!next.edited) $('format-select').value = 'glb'; updateExport();
   runMeshCheck(next);
 }
 // Runs beside the other jobs, so exporting and painting never wait for it.
@@ -76,9 +76,7 @@ function clearPrintCheck() {
   printResult = null; $('print-check').textContent = ''; $('print-show-btn').hidden = true;
 }
 $('print-check-btn').onclick = () => job(async (signal, current) => {
-  if (!meshCheck) throw new Error('Wait for the mesh check to finish');
-  if (!meshCheck.closed || meshCheck.inward === meshCheck.pieces) throw new Error('This check needs a closed mesh, to know which side is inside. Repair the mesh first.');
-  const scale = Number($('print-scale').value), minWall = Number($('min-wall').value); status('Looking for overhangs and thin walls…'); clearPrintCheck();
+  needClosedMesh(); const scale = Number($('print-scale').value), minWall = Number($('min-wall').value); status('Looking for overhangs and thin walls…'); clearPrintCheck();
   const result = await inMeshWorker('print', meshParts(asset.object), { scale, minWall }, signal);
   if (!current()) return;
   if (Number($('print-scale').value) !== scale || Number($('min-wall').value) !== minWall) { status('The size changed during the check. Check again.', 'error'); return; }
@@ -92,22 +90,52 @@ $('min-wall').oninput = clearPrintCheck;
 const releaseGeometry = root => root.traverse(node => node.geometry?.dispose());
 // The model as opened, kept while edits are in place.
 let original = null;
-async function edit(action, options, describe) {
+function replaceModel(source, object, triangles = source.triangles) {
+  original ??= source;
+  // Without its source bytes, the GLB export is written from the edited model.
+  show({ ...source, object, animations: liveClips(object, source.animations), triangles, sourceBuffer: null, sourceJson: null, edited: true });
+  releaseGeometry(source.object);
+}
+async function edit(action, options, describe, precondition) {
   await job(async (signal, current) => {
+    precondition?.();
     const source = asset, { parts, apply } = editModel(source.object), result = await inMeshWorker(action, parts, options, signal);
     if (!current() || asset !== source) return;
     // Without a change, keep the source bytes for export.
     if (result.report && !['collapsed', 'loosePieces', 'cut', 'turned', 'filledHoles'].some(name => result.report[name])) { status(describe(result), 'success'); return; }
     const triangles = result.parts.reduce((sum, part) => sum + part.materialIds.length, 0); if (!triangles) throw new Error('That would remove the whole model');
-    const object = apply(result.parts); original ??= source;
-    // Without its source bytes, the GLB export is written from the edited model.
-    show({ ...source, object, animations: liveClips(object, source.animations), triangles, sourceBuffer: null, sourceJson: null, edited: true });
-    releaseGeometry(source.object);
+    replaceModel(source, apply(result.parts, result.plane), triangles);
     status(`${describe(result, triangles)} ${source.triangles.toLocaleString()} → ${triangles.toLocaleString()} triangles.`, 'success');
   });
 }
 $('repair-btn').onclick = () => { status('Repairing the mesh…'); edit('repair', { small: Math.max(0, Number($('repair-size').value) || 0) / 100 }, result => `Repair: ${describeRepair(result.report)}.`); };
 $('reduce-btn').onclick = () => { const target = Number($('reduce-target').value); status('Reducing triangles…'); edit('reduce', { target }, (_, triangles) => triangles > target * 1.01 ? 'Stopped above the target, because going lower would tear texture or material borders.' : 'Reduced.'); };
+const area = value => `${value < 0.1 ? 'under 0.1' : value.toFixed(1)} cm²`, printScale = () => Number($('print-scale').value);
+function needClosedMesh() {
+  if (!meshCheck) throw new Error('Wait for the mesh check to finish');
+  if (!meshCheck.closed || meshCheck.inward === meshCheck.pieces) throw new Error('This needs a closed mesh, to know which side is inside. Repair the mesh first.');
+}
+$('orient-btn').onclick = () => job(async (signal, current) => {
+  needClosedMesh(); status('Trying different ways up…');
+  const source = asset, { down, turned, before, after, contact } = await inMeshWorker('orient', meshParts(source.object), { scale: printScale() }, signal);
+  if (!current() || asset !== source) return;
+  if (!turned) { status(`Already the best way up: ${before ? `${area(before)} overhangs` : 'no overhangs'}.`, 'success'); return; }
+  replaceModel(source, turnModel(source.object, down));
+  status(`Turned. Overhang: ${area(before)} → ${after ? area(after) : 'none'}. ${contact < 0.1 ? 'Little of it touches the bed; a flat base would help.' : `${area(contact)} rests on the bed.`}`, 'success');
+});
+// Waits for a click on the model, in the pose it was opened in.
+function stopLaying() { viewer?.pick(null); $('lay-btn').setAttribute('aria-pressed', 'false'); }
+$('lay-btn').onclick = () => {
+  if (!asset || working || exportBusy) return;
+  if ($('lay-btn').getAttribute('aria-pressed') === 'true') { stopLaying(); status('Cancelled'); return; }
+  $('animation').value = ''; viewer.loadObject(asset.object); $('lay-btn').setAttribute('aria-pressed', 'true'); status('Click the face the model should stand on.');
+  viewer.pick(picked => job(async (signal, current) => {
+    const source = asset, { down } = await inMeshWorker('lay', meshParts(source.object), picked, signal);
+    if (!current() || asset !== source) return;
+    replaceModel(source, turnModel(source.object, down)); status('Turned. The picked face is on the bed.', 'success');
+  }));
+};
+$('base-btn').onclick = () => { const scale = printScale(), height = Number($('base-height').value); status('Cutting a flat base…'); edit('flatten', { height: height / scale }, ({ contact }) => `Flat base cut: ${area(contact * scale * scale / 100)} rests on the bed.`, needClosedMesh); };
 $('undo-btn').onclick = () => { if (!original || working || exportBusy) return; const edited = asset.object; show(original); original = null; releaseGeometry(edited); status('Back to the model as opened.', 'success'); };
 async function openFiles(fileList) {
   const files = Array.from(fileList), models = files.filter(f => FORMATS.has(extension(f.name)));
@@ -195,7 +223,7 @@ function modelExtent() {
   const mode = $('export-content').value === 'painted' && painted ? 'painted' : 'original';
   if (!extents.has(mode)) {
     if (mode === 'painted') extents.set(mode, bounds(painted.positions).extent);
-    else { const box = new THREE.Box3().setFromObject(asset.object); extents.set(mode, box.isEmpty() ? [0, 0, 0] : box.getSize(new THREE.Vector3()).toArray()); }
+    else { const box = new THREE.Box3().setFromObject(asset.object, true); extents.set(mode, box.isEmpty() ? [0, 0, 0] : box.getSize(new THREE.Vector3()).toArray()); }
   }
   return extents.get(mode);
 }
@@ -220,9 +248,9 @@ function updateSize(from) {
 $('print-height').oninput = () => updateSize('height'); $('print-scale').oninput = () => updateSize('scale'); $('print-ready').onchange = () => updateExport();
 $('fit-btn').onclick = () => { const item = printer(); if (!item || !asset) return; $('print-scale').value = tidy(fitScale(modelExtent(), item.bed) * 0.999); updateSize('scale'); };
 function updateExport() {
-  const mode = $('export-content').value, format = $('format-select').value, paintOnly = PAINT_ONLY.has(format);
-  $('scale-row').hidden = !(paintOnly || format === 'stl');
-  $('slicer-row').hidden = format === 'stl' || format === 'stl-parts'; $('print-ready-row').hidden = format !== 'stl'; $('depth-row').hidden = format !== '3mf-parts' && format !== 'stl-parts';
+  const mode = $('export-content').value, format = $('format-select').value;
+  $('scale-row').hidden = !SIZED.has(format);
+  $('slicer-row').hidden = format !== '3mf' && format !== '3mf-parts'; $('print-ready-row').hidden = format !== 'stl'; $('depth-row').hidden = format !== '3mf-parts' && format !== 'stl-parts';
   $('size-rows').hidden = format === 'stl' && !$('print-ready').checked;
   $('export-note').textContent = mode === 'geometry' ? 'Visible displayed geometry at the current pose, baked into world space as plain float positions. GLB only, up to 5,000,000 triangles; textures, normals, rigs and animation are not retained.' : (asset?.edited && mode === 'original' ? 'Includes your edits. ' : '') + (asset?.edited && format === 'glb' && mode === 'original' ? 'Written from the edited model, with supported scene data and clips.' : formatNotes[format]);
   for (const option of $('format-select').options) option.disabled = (mode === 'geometry' && option.value !== 'glb') || (PAINT_ONLY.has(option.value) && mode !== 'painted');
