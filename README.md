@@ -101,7 +101,7 @@ Pick what to export under **Content**, then a **Format**:
 
 | Content | What you get |
 | --- | --- |
-| Original asset (**Edited model** after a repair or reduction) | The model as loaded, or with your edits. A plain GLB exports byte for byte. A `.meshy` file, or a GLB using meshopt compression or quantization, exports as a decoded GLB with standard float geometry. |
+| Original asset (**Edited model** after a repair or reduction) | The model as loaded, or with your edits. A plain GLB without edits exports byte for byte; an edited one is written anew. A `.meshy` file, or a GLB using meshopt compression or quantization, exports as a decoded GLB with standard float geometry. |
 | Painted static snapshot | The limited-color result from [Texture to paint](#texture-to-paint-experimental), as a vertex-colored GLB or a painted 3MF. |
 | Displayed geometry only (static) | The current pose baked into a static GLB, without textures, normals, rigs or animation. GLB only, up to 5,000,000 triangles. |
 
@@ -134,7 +134,7 @@ The check covers the model as opened or edited, not a painted snapshot, up to 5,
 
 **Repair mesh** removes loose pieces, cuts out faces around edges shared by three or more, turns faces to agree with their neighbors, and fills holes. It only removes pieces and fills holes smaller than the size you set, as a percentage of the model's diagonal (2% by default). Raise it to close larger holes; larger loose parts go too, but the largest piece always stays.
 
-The mesh check runs again afterwards, and the status line names what was left as it is. Filled holes stretch the surrounding texture over the gap. A hole that runs across two meshes stays open; loaders often make one mesh per material. Solids that only touch along an edge, such as diagonal cubes, stay whole and still count as a shared edge. If a repair would leave more bad edges than it started with, the model stays unchanged. Repair takes up to 1,500,000 triangles.
+The mesh check runs again afterwards, and the status line names what was left as it is. Filled holes stretch the surrounding texture over the gap. A hole that runs across two meshes stays open; loaders often make one mesh per material. Solids that only touch along an edge, such as diagonal cubes, stay whole and still count as a shared edge, unless the contact is smaller than 2% of the model. If a repair would leave more bad edges than it started with, the model stays unchanged. Repair takes up to 1,500,000 triangles.
 
 ### Reduce triangles
 
@@ -193,7 +193,7 @@ The first body is the whole model in the color that covers the most area. Every 
 
 On thin features, where the model is thinner than twice the color depth, skins from opposite sides can overlap; reduce the depth if that happens. These exports have been checked for closed, correctly oriented bodies and against the 3MF reader, but not yet in every slicer, so preview the sliced result before printing.
 
-Painting accepts models of up to 500,000 visible triangles and produces at most 1,000,000. Bring a larger model under the limit with [Reduce triangles](#reduce-triangles); the other exports do not have this limit.
+Painting accepts models of up to 500,000 visible triangles and produces at most 1,000,000. Bring a larger model under the limit with [Reduce triangles](#reduce-triangles), or above 5,000,000 triangles with another program such as Blender; the other exports do not have this limit.
 
 The result is a static, painted surface. It does not keep animation or handle transparent textures. Details smaller than the chosen resolution may disappear. The color fitting uses Oklab, and cleanup keeps edges where the source texture has strong contrast; [docs/ALGORITHM.md](docs/ALGORITHM.md) has the method, budgets and a benchmark against Texture2Paint.
 
@@ -268,7 +268,7 @@ Only convert or export models you own or have permission to use.
 | A 3MF or STL prints at the wrong size | Set **Height (mm)** in the export panel before exporting; the panel shows the resulting print size. |
 | "This check needs a closed mesh" | Click **Repair mesh** first. If holes remain, raise **Small means under** and repair again. |
 | A repair leaves holes open | They are larger than the size you set, or they run across two meshes. The status line says which. |
-| The model is too large to paint | Lower it to 500,000 triangles or fewer with **Reduce triangles**. |
+| The model is too large to paint | Lower it to 500,000 triangles or fewer with **Reduce triangles**. Above 5,000,000, reduce it in another program first. |
 | The colors are missing in Luban or Cura | Those slicers do not read paint data. Export **3MF, one body per color** or **STL per color (ZIP)**. |
 
 ## Development

@@ -10,7 +10,7 @@ const actions = {
     // Reduction can pinch a closed surface in a few places; close it again. Every hole that
     // leaves is of our own making, so any size may be filled.
     const pinched = !checkMesh(whole).closed && checkMesh(parts).closed && reduced.reduce((sum, part) => sum + part.materialIds.length, 0) <= REPAIR_LIMIT;
-    return { parts: pinched ? repairMeshes(whole, { keepLoose: true, small: 1 }).parts : reduced };
+    return { parts: pinched ? repairMeshes(whole, { keepLoose: true, small: 1, contacts: 1 }).parts : reduced };
   }
 };
 const buffers = value => ArrayBuffer.isView(value) ? [value.buffer] : value && typeof value === 'object' ? Object.values(value).flatMap(buffers) : [];

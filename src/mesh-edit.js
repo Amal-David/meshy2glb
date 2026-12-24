@@ -68,7 +68,8 @@ function rebuild({ node, sourceIndex, hidden }, { indices, materialIds, turned }
   };
   for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, pick(attribute));
   for (const [name, list] of Object.entries(source.morphAttributes)) geometry.morphAttributes[name] = list.map(pick);
-  if (normal) reversed.forEach((back, i) => { if (back) for (let c = 0; c < 3; c++) geometry.attributes.normal.array[i * 3 + c] *= -1; });
+  // Read and written as numbers, because the lowest stored integer has no opposite.
+  for (const target of normal ? [geometry.attributes.normal, ...geometry.morphAttributes.normal ?? []] : []) reversed.forEach((back, i) => { if (back) for (let c = 0; c < 3; c++) target.setComponent(i, c, -target.getComponent(i, c)); });
   geometry.morphTargetsRelative = source.morphTargetsRelative; geometry.setIndex(new THREE.BufferAttribute(index, 1));
   if (isFaceted(source)) { node.geometry = geometry.toNonIndexed(); node.geometry.computeVertexNormals(); } else node.geometry = geometry;
   node.geometry.name = source.name; node.geometry.userData = source.userData;

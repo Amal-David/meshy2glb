@@ -8,7 +8,8 @@ export const REPAIR_LIMIT = 1500000;
 
 // parts: [{ positions, indices, materialIds }] in one shared space. small: the size, as a
 // share of the model's diagonal, up to which loose pieces go and holes are filled.
-export function repairMeshes(parts, { small = 0.02, keepLoose = false } = {}) {
+// contacts: the same for places where solids touch, which cutting and filling would dent.
+export function repairMeshes(parts, { small = 0.02, keepLoose = false, contacts = Math.min(small, 0.02) } = {}) {
   const total = parts.reduce((sum, part) => sum + part.materialIds.length, 0);
   if (total > REPAIR_LIMIT) throw new Error(`Repair takes up to ${REPAIR_LIMIT.toLocaleString('en-US')} triangles; reduce the model first`);
   const { ids, positions: joined } = weldMeshes(parts);
@@ -23,7 +24,7 @@ export function repairMeshes(parts, { small = 0.02, keepLoose = false } = {}) {
   const at = (v, k) => joined[v * 3 + k], count = joined.length / 3;
   const box = vertices => { const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]; for (const v of vertices) for (let k = 0; k < 3; k++) { const x = at(v, k); if (x < low[k]) low[k] = x; if (x > high[k]) high[k] = x; } return { low, high }; };
   const diagonal = ({ low, high }) => Math.sqrt(low.reduce((sum, v, k) => sum + (high[k] - v) ** 2, 0)), extent = vertices => diagonal(box(vertices));
-  const limit = small * extent({ *[Symbol.iterator]() { for (let v = 0; v < count; v++) yield v; } });
+  const size = extent({ *[Symbol.iterator]() { for (let v = 0; v < count; v++) yield v; } }), limit = small * size;
   // Which faces run along each edge; rebuilt after faces come or go.
   let uses = null, visit = 0;
   const sweep = () => { const alive = faces.filter(face => face.alive); if (alive.length < faces.length) uses = null; faces = alive; };
@@ -70,13 +71,13 @@ export function repairMeshes(parts, { small = 0.02, keepLoose = false } = {}) {
   // or more, solids only touch there, like diagonal cubes.
   const balanced = (users, id) => users.length % 2 === 0 && users.filter(face => runs(face, edges(id), edges(id, 1))).length * 2 === users.length;
   const edges = (id, end = 0) => uses.edges.keys[id * 2 + end];
-  // Cuts out the faces around shared edges. Where that would open a hole too large to fill,
-  // touching solids are left as they are and only odd faces go.
+  // Cuts out the faces around shared edges. Larger contacts between solids are left as they
+  // are, and only odd faces go.
   const cutShared = () => {
     const parent = Int32Array.from({ length: count }, (_, i) => i), find = finder(parent), shared = edgeUses().users.filter(users => users.length > 2), groups = new Map();
     for (const { v } of shared.flat()) { parent[find(v[0])] = find(v[1]); parent[find(v[1])] = find(v[2]); }
     for (const { v } of shared.flat()) { const root = find(v[0]); if (!groups.has(root)) groups.set(root, new Set()); v.forEach(id => groups.get(root).add(id)); }
-    const large = new Set([...groups].filter(([, vertices]) => extent(vertices) > limit).map(([root]) => root));
+    const large = new Set([...groups].filter(([, vertices]) => extent(vertices) > contacts * size).map(([root]) => root));
     for (const users of shared) if (users.length % 2 || !large.has(find(users[0].v[0]))) users.forEach(cut);
     sweep();
   };
@@ -177,10 +178,19 @@ export function repairMeshes(parts, { small = 0.02, keepLoose = false } = {}) {
     users.forEach((list, id) => { if (list.length !== 2 || !balanced(list, id)) list.forEach(face => whole.delete(face)); });
     const solids = pieces().filter(piece => piece.every(face => whole.has(face))).map(piece => ({ piece, box: box(new Set(piece.flatMap(face => face.v))) })).sort((a, b) => diagonal(b.box) - diagonal(a.box));
     for (const solid of solids) {
-      const around = outer.find(({ box: { low, high } }) => solid.box.low.every((v, k) => v >= low[k]) && solid.box.high.every((v, k) => v <= high[k]));
+      const around = outer.find(({ piece, box: { low, high } }) => solid.box.low.every((v, k) => v >= low[k]) && solid.box.high.every((v, k) => v <= high[k]) && encloses(piece, solid.piece[0].v[0]));
       if (!around) outer.push(solid);
       solid.turn = around ? around.turn : volume(solid.piece) < 0; if (solid.turn) { solid.piece.forEach(flip); report.turned += solid.piece.length; }
     }
+  };
+  // Whether a closed piece surrounds a point: the solid angles of its faces then add up to a full sphere.
+  const encloses = (piece, point) => {
+    let sum = 0;
+    for (const { v } of piece) {
+      const [a, b, c] = v.map(id => [0, 1, 2].map(k => at(id, k) - at(point, k))), [la, lb, lc] = [a, b, c].map(p => Math.hypot(...p)), dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+      sum += 2 * Math.atan2(a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]), la * lb * lc + dot(a, b) * lc + dot(b, c) * la + dot(c, a) * lb);
+    }
+    return Math.abs(sum) > 2 * Math.PI;
   };
   const volume = piece => {
     const from = piece[0].v[0]; let sum = 0;

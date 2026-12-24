@@ -102,9 +102,13 @@ test('thin walls are found the same way in a finely divided mesh', () => {
 const inverted = part => ({ ...part, indices: part.indices.map((_, i, all) => all[i - i % 3 + 2 - i % 3]) });
 
 test('repair leaves solids that touch along an edge whole', () => {
-  const cubes = [box(1, 1, 1), box(1, 1, 1, [1, 1, 0])], { report, parts } = repairMeshes(cubes);
-  assert.deepEqual(parts.map(part => part.materialIds.length), [12, 12]); assert.equal(report.touching, 1);
-  assert.match(describeRepair(report), /1 edge is shared by touching surfaces/);
+  const cubes = [box(1, 1, 1), box(1, 1, 1, [1, 1, 0])];
+  // A large size is for filling holes, and must not dent the cubes.
+  for (const small of [0.02, 1]) {
+    const { report, parts } = repairMeshes(cubes, { small });
+    assert.deepEqual(parts.map(part => [...part.indices]), cubes.map(cube => cube.indices)); assert.equal(report.touching, 1);
+    assert.match(describeRepair(report), /1 edge is shared by touching surfaces/);
+  }
 });
 
 test('repair names the holes it leaves', () => {
@@ -119,6 +123,10 @@ test('repair keeps a hollow hollow, and turns every separate inside-out solid', 
   assert.equal(checked(hollow, repairMeshes(hollow).parts).inward, 1);
   const wrong = [inverted(sphere()), inverted(sphere({ radius: 0.5, center: [3, 0, 0] }))];
   assert.equal(checked(wrong, repairMeshes(wrong).parts).inward, 0);
+  // A sound cube in the hole of an inside-out ring is not a hollow of the ring.
+  const { attributes: { position }, index } = new THREE.TorusGeometry(2, 0.5, 12, 32), ring = { positions: [...position.array], indices: [...index.array], materialIds: new Array(index.count / 3).fill(0) };
+  const around = [inverted(ring), box(1, 1, 0.5, [-0.5, -0.5, -0.25])];
+  assert.equal(checked(around, repairMeshes(around).parts).inward, 0);
 });
 
 test('repair does not turn an open surface, which has no inside', () => {
@@ -147,15 +155,25 @@ test('an edit keeps smooth normals smooth, flat ones flat, and reverses those of
   const turned = repaired(wrong); assert.ok(normalMatch(turned) > 0.9); assert.ok(new THREE.Vector3().fromBufferAttribute(turned.attributes.normal, 100).dot(new THREE.Vector3().fromBufferAttribute(turned.attributes.position, 100)) > 0.9);
 });
 
+test('reversing normals covers the lowest integer and morph targets', () => {
+  // One wrongly wound face of a closed box, whose normals follow the winding.
+  const geometry = new THREE.BoxGeometry(), flip = values => values.map((v, i) => i < 12 ? -v : v), normals = flip([...geometry.attributes.normal.array]); geometry.index.array.subarray(0, 6).reverse();
+  geometry.setAttribute('normal', new THREE.BufferAttribute(Int8Array.from(normals, v => v < 0 ? -128 : v * 127), 3, true)); geometry.morphAttributes.normal = [new THREE.BufferAttribute(Float32Array.from(normals), 3)];
+  const result = repaired(geometry), morph = result.morphAttributes.normal[0]; assert.ok(normalMatch(result) > 0.99);
+  for (let i = 0; i < morph.count; i++) assert.ok(Math.abs(morph.getX(i) - result.attributes.normal.getX(i)) < 0.01);
+});
+
 test('an edit keeps faces with a hidden material', () => {
   const geometry = new THREE.BoxGeometry(); geometry.clearGroups(); geometry.addGroup(0, 18, 0); geometry.addGroup(18, 18, 1);
   const hidden = new THREE.MeshBasicMaterial(); hidden.visible = false;
   assert.equal(repaired(geometry, [new THREE.MeshBasicMaterial(), hidden]).index.count, 36);
 });
 
-test('reduction takes models with many morph targets', async () => {
+test('reduction takes models with many morph targets or texture coordinates', async () => {
   const geometry = new THREE.SphereGeometry(1, 32, 24); geometry.morphAttributes.position = Array.from({ length: 52 }, () => geometry.attributes.position.clone());
   const { parts } = editModel(new THREE.Mesh(geometry)); assert.ok((await reduceMeshes(parts, 500))[0].materialIds.length <= 500);
+  const layered = new THREE.SphereGeometry(1, 32, 24); for (let i = 1; i < 16; i++) layered.setAttribute(`uv${i}`, layered.attributes.uv.clone());
+  assert.ok((await reduceMeshes(editModel(new THREE.Mesh(layered)).parts, 500))[0].materialIds.length <= 505);
 });
 
 test('a wall that tapers to a thin edge is found on large faces', () => {

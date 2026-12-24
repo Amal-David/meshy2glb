@@ -28,7 +28,7 @@ export async function reduceMeshes(parts, target) {
   const { ids, positions: joined } = weldMeshes(parts);
   return parts.map((part, at) => {
     // The simplifier takes 32 weighted values at most; the rest only decide what is a seam.
-    const weighted = part.weights.flatMap((weight, i) => weight ? [i] : []), weights = weighted.map(i => part.weights[i]), attributes = new Float32Array(part.positions.length / 3 * weighted.length);
+    const weighted = part.weights.flatMap((weight, i) => weight ? [i] : []).slice(0, 32), weights = weighted.map(i => part.weights[i]), attributes = new Float32Array(part.positions.length / 3 * weighted.length);
     for (let i = 0; i < attributes.length; i++) attributes[i] = part.attributes[Math.floor(i / weighted.length) * part.stride + weighted[i % weighted.length]];
     // Joined positions, so that a seam is recognized as one line and not two borders.
     const positions = new Float32Array(part.positions.length); ids[at].forEach((id, v) => { for (let k = 0; k < 3; k++) positions[v * 3 + k] = joined[id * 3 + k]; });
