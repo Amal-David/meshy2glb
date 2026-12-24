@@ -85,10 +85,6 @@ export async function painted3mf(result, unitsPerModelUnit = 1000, slicer = 'pru
   if (!['prusa','bambu','orca'].includes(slicer)) throw new Error('Unsupported slicer target');
   const { write3mf } = await import('./print-3mf.js'), palette = result.palette.map(hex);
   if (parts) return write3mf(colorBodies(result, unitsPerModelUnit, { bed, depthMm }).map(body => ({ name: body.name, vertices: body.vertices, triangles: body.triangles, defaultRegion: body.label + 1 })), palette, slicer);
-  const { ids, positions } = weld(result), regions = new Uint8Array(result.labels.length);
-  for (let i = 0; i < regions.length; i++) {
-    if (ids[i * 3] === ids[i * 3 + 1] || ids[i * 3 + 1] === ids[i * 3 + 2] || ids[i * 3] === ids[i * 3 + 2]) throw new Error('Degenerate paint triangle cannot be exported');
-    regions[i] = result.labels[i] + 1;
-  }
+  const { ids, labels, positions } = weld(result), regions = labels.map(label => label + 1);
   return write3mf([{ name: 'Painted surface', vertices: placed(positions, placement(bounds(positions), unitsPerModelUnit, bed)), triangles: ids, regions }], palette, slicer);
 }

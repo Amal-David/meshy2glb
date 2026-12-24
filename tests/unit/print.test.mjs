@@ -133,3 +133,12 @@ test('the streaming 3MF writer matches the vendored writer byte for byte', () =>
     for (const key of Object.keys(slow)) assert.equal(new TextDecoder().decode(fast[key]), new TextDecoder().decode(slow[key]), `${target} ${key}`);
   }
 });
+
+test('a painted triangle whose corners join is left out, and the rest still exports closed', async () => {
+  const whole = cube(), result = { ...whole, positions: [...whole.positions], labels: [...whole.labels], faceGroups: [...whole.faceGroups] };
+  // A sliver along an edge that both neighbors already share.
+  result.positions.splice(9, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0); result.labels.splice(1, 0, 1); result.faceGroups.splice(1, 0, 0);
+  const painted = readDocument(await painted3mf(result, 50, 'bambu'), 'paint.3mf'), clean = readDocument(await painted3mf(whole, 50, 'bambu'), 'paint.3mf');
+  assert.equal(painted.paintedTriangles, 12); assert.deepEqual(painted.objects[0].parts[0].mesh, clean.objects[0].parts[0].mesh);
+  assert.deepEqual(colorBodies(result, 100, { depthMm: 2 }), colorBodies(whole, 100, { depthMm: 2 }));
+});

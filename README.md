@@ -10,7 +10,7 @@ A browser app that opens `.meshy` files and other 3D models, lets you inspect, r
 
 Conversion runs in your browser. Models are not uploaded anywhere, and there is no account, analytics or install step.
 
-![A deadpan capybara in a duck swim ring, with a tangerine on its head, open in meshy2glb next to the open, inspect and lighting controls](docs/images/viewer.png)
+![The built-in sample, a deadpan capybara in a duck swim ring with a tangerine on its head, next to the open, inspect and lighting controls](docs/images/viewer.png)
 
 ## What it does
 
@@ -24,7 +24,7 @@ Conversion runs in your browser. Models are not uploaded anywhere, and there is 
 ## Quick start
 
 1. Open **[the app](https://amal-david.github.io/meshy2glb/)**.
-2. Drop a model onto the page, click **Choose files**, or paste a link and click **Open URL**. Without a file, click **Try a textured sample**.
+2. Drop a model onto the page, click **Choose files**, or paste a link and click **Open URL**. Without a file, click **Try a textured sample** to open the capybara above.
 3. **Check and fix** says whether the mesh is closed and offers repairs.
 4. In **Export**, pick the content and format, then click **Export**.
 

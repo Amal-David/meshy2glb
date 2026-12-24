@@ -58,15 +58,19 @@ export function placed(positions, place) {
 }
 
 // Joins the corners of a paint result that share a position. Separate source
-// objects and instances are never joined.
+// objects and instances are never joined. A triangle whose corners join has no area and is
+// left out; its neighbors then meet along the same edge.
 export function weld(result) {
-  const count = result.labels.length, index = new VertexIndex(count), ids = new Int32Array(count * 3), p = result.positions, positions = [];
-  for (let i = 0; i < count; i++) for (let j = 0; j < 3; j++) {
-    const at = i * 9 + j * 3, known = index.count, id = index.id(result.faceGroups[i], p[at], p[at + 1], p[at + 2]);
-    if (id === known) positions.push(p[at], p[at + 1], p[at + 2]);
-    ids[i * 3 + j] = id;
+  const count = result.labels.length, index = new VertexIndex(count), ids = new Int32Array(count * 3), labels = new Uint8Array(count), p = result.positions, positions = []; let kept = 0;
+  for (let i = 0; i < count; i++) {
+    for (let j = 0; j < 3; j++) {
+      const at = i * 9 + j * 3, known = index.count, id = index.id(result.faceGroups[i], p[at], p[at + 1], p[at + 2]);
+      if (id === known) positions.push(p[at], p[at + 1], p[at + 2]);
+      ids[kept * 3 + j] = id;
+    }
+    const a = ids[kept * 3], b = ids[kept * 3 + 1], c = ids[kept * 3 + 2]; if (a !== b && b !== c && c !== a) labels[kept++] = result.labels[i];
   }
-  return { ids, positions };
+  return { ids: ids.slice(0, kept * 3), labels: labels.slice(0, kept), positions };
 }
 
 // One printable body per colour, for slicers that do not read paint data.
@@ -77,7 +81,7 @@ export function weld(result) {
 // override earlier ones prints each colour where it was painted.
 export function splitByColor(result, depth, welded = weld(result)) {
   if (!(depth > 0) || !Number.isFinite(depth)) throw new Error('Choose a color depth above zero');
-  const { ids, positions: P } = welded, labels = result.labels, T = labels.length, V = P.length / 3;
+  const { ids, labels, positions: P } = welded, T = labels.length, V = P.length / 3;
   const normals = new Float64Array(V * 3), area = new Float64Array(result.palette.length);
   for (let t = 0; t < T; t++) {
     const a = ids[t * 3] * 3, b = ids[t * 3 + 1] * 3, c = ids[t * 3 + 2] * 3;
