@@ -44,6 +44,12 @@ export function editModel(root) {
   };
 }
 
+// Clips without the tracks whose node an edit removed. A clip left with none would make an invalid GLB.
+export const liveClips = (root, clips = []) => clips.flatMap(clip => {
+  const tracks = clip.tracks.filter(({ name }) => THREE.PropertyBinding.findNode(root, THREE.PropertyBinding.parseTrackName(name).nodeName));
+  return tracks.length === clip.tracks.length ? clip : tracks.length ? new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode) : [];
+});
+
 function rebuild({ node, sourceIndex, hidden }, { indices, materialIds, turned }) {
   if (!indices.length && !hidden.length && !node.children.length) { node.removeFromParent(); return; }
   // snapshot() turns the faces of mirrored nodes; turn them back.

@@ -50,7 +50,7 @@ test('separate closed pieces stay closed, and the smaller one is the loose one',
   const result = checkMesh([tetra, cube()]);
   assert.deepEqual(summary(result), { ...sound, pieces: 2 });
   assert.equal(result.looseFaces.length, 4 * 9);
-  assert.ok(result.looseFaces.every((v, i) => i % 3 || v >= 5));
+  assert.ok(result.looseFaces.every((v, i) => i % 3 || v + result.origin[0] >= 5));
 });
 
 test('the drawing limit trims what is drawn, never the counts', () => {

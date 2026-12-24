@@ -4,7 +4,7 @@ import { checkMesh } from '../../src/mesh-check.js';
 import { repairMeshes, describeRepair } from '../../src/mesh-repair.js';
 import { reduceMeshes } from '../../src/mesh-reduce.js';
 import { checkPrint } from '../../src/print-check.js';
-import { editModel } from '../../src/mesh-edit.js';
+import { editModel, liveClips } from '../../src/mesh-edit.js';
 import * as THREE from 'three';
 
 // A closed sphere with a texture seam: the vertices along it are doubled with other UVs.
@@ -191,4 +191,28 @@ test('a hole with a dented outline is filled without folding over', () => {
     let covered = 0; for (let t = n * 6; t < parts[0].indices.length; t += 3) covered += Math.abs(cross(...[0, 1, 2].map(k => outline[parts[0].indices[t + k] % n])));
     assert.equal(result.closed, true); assert.ok(Math.abs(covered - area * 2) < 1e-9, `${covered} covered of ${area * 2}`);
   }
+});
+
+test('repair leaves a model alone when removing far-off debris would part its seams', () => {
+  const cube = box(1, 1, 1), front = without(cube, [2,3,4,5,6,7,8,9,10,11]), rest = without(cube, [0, 1]); front.positions = front.positions.map(v => v + 5e-4);
+  const parts = [front, rest, box(0.01, 0.01, 0.01, [1000, 0, 0])], { report, parts: results } = repairMeshes(parts);
+  assert.equal(report.worse, true); assert.deepEqual(results, parts);
+  // The same debris goes when the seams hold without it.
+  const sound = [cube, parts[2]]; assert.deepEqual(repairMeshes(sound).parts.map(part => part.materialIds.length), [12, 0]);
+});
+
+test('findings keep their shape far from the origin', () => {
+  const far = box(1, 1, 1, [1e8, 1e8, 1e8]), sides = (points, step) => { const out = []; for (let i = 0; i < points.length; i += step) out.push(Math.hypot(...[0, 1, 2].map(k => points[i + 3 + k] - points[i + k]))); return out; };
+  const { origin, badEdges } = checkMesh([without(far, [0])]);
+  assert.deepEqual(sides(badEdges, 6).map(length => length.toFixed(3)).sort(), ['1.000', '1.000', '1.414']); assert.ok(origin.every(v => Math.abs(v - 1e8) <= 1));
+  const print = checkPrint([box(1, 1, 0.01, [1e8, 1e8, 1e8])], { scale: 10, minWall: 0.8 });
+  assert.ok(print.thinFaces.length && sides(print.thinFaces, 9).every(length => length > 0.009)); assert.deepEqual(print.origin, [1e8, 1e8, 1e8]);
+});
+
+test('an edit drops the animation of a part it removed, and keeps the rest', () => {
+  const root = new THREE.Group(), track = name => new THREE.VectorKeyframeTrack(`${name}.position`, [0, 1], [0, 0, 0, 1, 0, 0]);
+  for (const [name, size, x] of [['body', 1, 0], ['speck', 0.001, 3]]) { const mesh = new THREE.Mesh(new THREE.BoxGeometry(size, size, size), new THREE.MeshBasicMaterial()); mesh.name = name; mesh.position.x = x; root.add(mesh); }
+  const clips = [new THREE.AnimationClip('speck', 1, [track('speck')]), new THREE.AnimationClip('both', 1, [track('body'), track('speck')]), new THREE.AnimationClip('body', 1, [track('body')])];
+  const { parts, apply } = editModel(root), result = liveClips(apply(repairMeshes(parts).parts), clips);
+  assert.deepEqual(result.map(clip => [clip.name, clip.tracks.map(({ name }) => name)]), [['both', ['body.position']], ['body', ['body.position']]]); assert.equal(result[1], clips[2]);
 });

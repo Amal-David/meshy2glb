@@ -2,6 +2,7 @@
 // out faces around edges shared by three or more, turns faces to agree with their
 // neighbors, and fills small holes. Never returns more bad edges than it was given. Filled faces reuse the vertices around the hole.
 import { weldMeshes, EdgeIndex, finder } from './vertex-index.js';
+import { checkMesh } from './mesh-check.js';
 
 const ROUNDS = 12;
 export const REPAIR_LIMIT = 1500000;
@@ -209,6 +210,12 @@ export function repairMeshes(parts, { small = 0.02, keepLoose = false, contacts 
 
   const results = parts.map(() => ({ indices: [], materialIds: [], turned: [] }));
   for (const face of faces) { const out = results[face.part]; out.indices.push(...face.source); out.materialIds.push(face.material); out.turned.push(face.turned ? 1 : 0); }
+  // Corners join within a share of the model's size. Once far-off pieces are gone that distance
+  // is smaller, and seams that were joined can come apart.
+  if (extent((function* () { for (const { v } of faces) yield* v; })()) < size) {
+    const { openEdges, sharedEdges, flippedEdges } = checkMesh(results.map(({ indices }, i) => ({ positions: Float64Array.from({ length: indices.length * 3 }, (_, c) => parts[i].positions[indices[(c - c % 3) / 3] * 3 + c % 3]), indices: Uint32Array.from(indices.keys()) })), 0);
+    if (openEdges + sharedEdges + flippedEdges > before) return { report: { worse: true }, parts };
+  }
   return { report, parts: results.map(({ indices, materialIds, turned }) => ({ indices: Uint32Array.from(indices), materialIds: Uint16Array.from(materialIds), turned: Uint8Array.from(turned) })) };
 }
 

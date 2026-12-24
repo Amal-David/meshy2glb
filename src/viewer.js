@@ -58,11 +58,11 @@ export class Viewer {
     this.camera.near = radius / 1000; this.camera.far = distance + radius * 100; this.camera.updateProjectionMatrix(); this.controls.target.copy(center); this.controls.update(); this.dirty = true;
   }
   // Draws findings over the model: [{ edges | faces, color, through, dots }], or null for none.
-  // through: also show parts behind the model. dots: keep tiny faces visible at any zoom.
-  highlight(layers) {
+  // Coordinates are relative to origin. through: also show parts behind the model. dots: keep tiny faces visible at any zoom.
+  highlight(layers, origin) {
     if (this.marks) { this.scene.remove(this.marks); disposeObject(this.marks); this.marks = null; }
     if (layers) {
-      this.marks = new THREE.Group();
+      this.marks = new THREE.Group(); this.marks.position.fromArray(origin);
       layers.forEach(({ edges, faces, color, through, dots }, order) => {
         const add = object => { object.renderOrder = order + 1; object.frustumCulled = false; this.marks.add(object); }, style = { color, transparent: true, depthTest: !through, toneMapped: false };
         if (edges?.length) add(new LineSegments2(new LineSegmentsGeometry().setPositions(edges), new LineMaterial({ ...style, linewidth: 3 })));
