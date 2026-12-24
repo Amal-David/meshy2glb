@@ -82,7 +82,7 @@ function plainStl(root, scale, bed) {
   for (const mesh of meshes) { positions.set(mesh.positions, vertex * 3); for (const i of mesh.indices) triangles[write++] = i + vertex; vertex += mesh.positions.length / 3; }
   return stlBytes(scale === false ? positions : placed(positions, placement(bounds(positions), scale, bed)), triangles);
 }
-export async function exportModel(asset, { format = 'glb', mode = 'original', painted, paintedRoot, geometryRoot, scale = 1000, slicer = 'prusa', bed, depthMm, printReady = false, name, maxTexture = 2048, packGeometry = true, signal } = {}) {
+export async function exportModel(asset, { format = 'glb', mode = 'original', painted, paintedRoot, geometryRoot, scale = 1000, slicer = 'prusa', bed, depthMm, printReady = false, name, maxTexture = 2048, packGeometry = true, onWarning, signal } = {}) {
   if (!asset?.object) throw new Error('No model loaded');
   if (mode === 'geometry') {
     if (format !== 'glb') throw new Error('Geometry snapshot exports GLB. Reopen that GLB to convert to other formats.');
@@ -103,7 +103,7 @@ export async function exportModel(asset, { format = 'glb', mode = 'original', pa
     const buffer = await exportModel(asset, { format: 'glb', mode, painted, paintedRoot }).then(glb => glb === asset.sourceBuffer ? glb.slice(0) : glb);
     return workerJob('./compact-worker.js', { buffer, maxTexture, geometry: packGeometry }, { signal, transfer: [buffer] });
   }
-  if (format === 'obj-zip') return objZip(root, { name, maxTriangles: GEOMETRY_LIMIT, limitMessage: `This export takes up to ${GEOMETRY_LIMIT.toLocaleString('en-US')} triangles` });
+  if (format === 'obj-zip') return objZip(root, { name, onWarning, maxTriangles: GEOMETRY_LIMIT, limitMessage: `This export takes up to ${GEOMETRY_LIMIT.toLocaleString('en-US')} triangles` });
   if (format === '3mf-plain') return plain3mf(root, scale, bed);
   if (format === 'glb' || format === 'gltf') {
     const { GLTFExporter } = await import('three/addons/exporters/GLTFExporter.js');

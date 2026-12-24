@@ -169,14 +169,14 @@ function offerBatch(models, files) {
 $('batch-format').onchange = () => { $('batch-height-row').hidden = !SIZED.has($('batch-format').value); };
 $('batch-btn').onclick = () => batch && job(async (signal, current) => {
   const { models, files } = batch, format = $('batch-format').value; $('batch-failed').replaceChildren();
-  const { converted, failed, archives } = await convertBatch(models, files, {
+  const { converted, failed, warnings, archives } = await convertBatch(models, files, {
     format, height: Number($('batch-height').value), bed: printer()?.bed, ...compactOptions(), signal,
     onProgress: (index, name) => status(`Converting ${index + 1} of ${models.length}: ${name}…`),
     onArchive: (bytes, number) => { if (current()) download(bytes, `meshy2glb-${format}${number > 1 ? `-${number}` : ''}.zip`); }
   });
   if (!current()) return;
-  for (const { name, reason } of failed) { const item = document.createElement('li'); item.textContent = `${name}: ${reason}`; $('batch-failed').append(item); }
-  status(`${converted} of ${models.length} models converted${archives > 1 ? ` into ${archives} ZIP files` : ''}.${failed.length ? ' The others are listed under Convert all.' : ''}`, failed.length ? 'error' : 'success');
+  for (const { name, reason } of [...failed, ...warnings]) { const item = document.createElement('li'); item.textContent = `${name}: ${reason}`; $('batch-failed').append(item); }
+  status(`${converted} of ${models.length} models converted${archives > 1 ? ` into ${archives} ZIP files` : ''}.${failed.length || warnings.length ? ' See the notes under Convert all.' : ''}`, failed.length ? 'error' : 'success');
 });
 $('open-btn').onclick = () => $('picker').click(); $('folder-btn').onclick = () => $('folder-picker').click();
 for (const id of ['picker', 'folder-picker']) $(id).onchange = () => { openFiles($(id).files); $(id).value = ''; };
@@ -299,13 +299,13 @@ $('download-btn').onclick = async () => {
   if (!asset || working || exportBusy) return;
   exportBusy = true; busy(false);
   const source = asset, format = $('format-select').value, mode = $('export-content').value;
-  const name = baseName(source.name);
+  const name = baseName(source.name), warnings = [];
   try {
     status(`Exporting ${mode} as ${format.toUpperCase()}…`);
-    const payload = await exportModel(source, { format, mode, painted, paintedRoot: paintRoot, geometryRoot: viewer.currentModel, scale: printScale(), slicer: $('slicer-target').value, bed: printer()?.bed, depthMm: Number($('color-depth').value), printReady: $('print-ready').checked, name, ...compactOptions() });
+    const payload = await exportModel(source, { format, mode, painted, paintedRoot: paintRoot, geometryRoot: viewer.currentModel, scale: printScale(), slicer: $('slicer-target').value, bed: printer()?.bed, depthMm: Number($('color-depth').value), printReady: $('print-ready').checked, name, onWarning: text => warnings.push(text), ...compactOptions() });
     const file = `${name}${mode !== 'original' ? '-' + mode : source.edited ? '-edited' : ''}${{ '3mf-parts': '-parts', 'stl-parts': '-parts', 'glb-small': '-small' }[format] ?? ''}.${fileExtension(format)}`;
     download(payload, file);
-    status(`Export generated: ${file}. Review the stated format limitations.`, 'success');
+    status(warnings.length ? `Export generated: ${file}. It ${warnings.join('; ')}.` : `Export generated: ${file}. Review the stated format limitations.`, warnings.length ? '' : 'success');
   } catch (e) { status(e.message, 'error'); }
   finally { exportBusy = false; busy(false); }
 };

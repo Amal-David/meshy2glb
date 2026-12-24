@@ -101,9 +101,9 @@ test('OBJ turns the coordinates of a glow texture upright when it is the only te
 });
 
 test('OBJ leaves out a texture placed differently from the color texture, with its factor', async () => {
-  const at = channel => { const texture = new THREE.Texture(); texture.channel = channel; return texture; }, material = new THREE.MeshStandardMaterial({ map: at(0), normalMap: at(1), emissive: 0xffffff, emissiveMap: at(1) });
-  const files = unzipSync(await objZip(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material), { readTexture: async () => new Uint8Array([1]) })), mtl = new TextDecoder().decode(files['model.mtl']);
-  assert.match(mtl, /^map_Kd/m); assert.doesNotMatch(mtl, /^(norm|Ke|map_Ke) /m); assert.equal(Object.keys(files).length, 3);
+  const at = channel => { const texture = new THREE.Texture(); texture.channel = channel; return texture; }, material = new THREE.MeshStandardMaterial({ map: at(0), normalMap: at(1), emissive: 0xffffff, emissiveMap: at(1), name: 'Skin' }), warnings = [];
+  const files = unzipSync(await objZip(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material), { onWarning: text => warnings.push(text), readTexture: async () => new Uint8Array([1]) })), mtl = new TextDecoder().decode(files['model.mtl']);
+  assert.match(mtl, /^map_Kd/m); assert.doesNotMatch(mtl, /^(norm|Ke|map_Ke) /m); assert.equal(Object.keys(files).length, 3); assert.deepEqual(warnings, ['left out the normal and emissive texture of Skin, which is placed differently from its main texture']);
 });
 
 test('neighbors in a smaller GLB share one step even where only one of them reaches the next power of two', async () => {

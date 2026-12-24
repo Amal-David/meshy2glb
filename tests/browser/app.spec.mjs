@@ -222,3 +222,9 @@ test('a flat base that would open a gap between parts, or was cut for another pr
  await page.locator('#picker').setInputFiles(glbFile('cube.glb',cube()));await expect(page.locator('#model-info')).toContainText('cube.glb');await expect(page.locator('#mesh-check')).toContainText('closed');await page.locator('#format-select').selectOption('stl');
  await page.evaluate(()=>{document.getElementById('base-btn').click();const scale=document.getElementById('print-scale');scale.value='500';scale.oninput();});await expect(page.locator('#status-text')).toContainText('print size changed');await expect(page.locator('#undo-btn')).toBeHidden();
 });
+
+test('an OBJ export names a texture it had to leave out',async({page})=>{
+ const {json,bin}=parseGlb(texturedQuad(Buffer.from(KTX2.etc1s,'base64'),'image/ktx2',true));json.materials[0].normalTexture={index:0,extensions:{KHR_texture_transform:{scale:[2,2]}}};json.extensionsUsed.push('KHR_texture_transform');const file=glbFile('two.glb',writeGlb(json,bin));
+ await page.locator('#picker').setInputFiles([file,glbFile('cube.glb',cube())]);await expect(page.locator('#model-info')).toContainText('two.glb');await downloaded(page,'obj-zip');await expect(page.locator('#status-text')).toContainText('left out the normal texture of Paint');
+ await page.locator('#batch-format').selectOption('obj-zip');const event=page.waitForEvent('download');await page.locator('#batch-btn').click();await event;await expect(page.locator('#status-text')).toContainText('2 of 2 models converted. See the notes');await expect(page.locator('#batch-failed li')).toHaveText([/^two\.glb: left out the normal texture/]);
+});

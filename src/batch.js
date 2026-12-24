@@ -10,7 +10,7 @@ export const baseName = name => name.replace(/\.[^.]*$/, '').split(/[\\/]/).pop(
 
 // height: print height in millimeters for the formats that have one; without it, 1000 mm per unit.
 export async function convertBatch(models, files, { format, height, onArchive, onProgress = () => {}, signal, limit = ARCHIVE_LIMIT, ...options }) {
-  const taken = new Set(), failed = []; let entries = [], size = 0, archives = 0, converted = 0;
+  const taken = new Set(), failed = [], warnings = []; let entries = [], size = 0, archives = 0, converted = 0;
   const flush = () => { if (!entries.length) return; onArchive(zip(entries), ++archives); entries = []; size = 0; };
   for (const [index, file] of models.entries()) {
     if (signal?.aborted) throw new Error('Operation cancelled');
@@ -19,7 +19,7 @@ export async function convertBatch(models, files, { format, height, onArchive, o
     try {
       asset = await loadModel({ buffer: await file.arrayBuffer(), name: file.name, primaryFile: file, files, signal });
       const base = baseName(file.name), y = SIZED.has(format) && height > 0 ? printExtent(asset.object)[1] : 0;
-      const data = await exportModel(asset, { ...options, signal, format, name: base, scale: y > 0 ? height / y : 1000, printReady: true });
+      const data = await exportModel(asset, { ...options, signal, onWarning: reason => warnings.push({ name: file.name, reason }), format, name: base, scale: y > 0 ? height / y : 1000, printReady: true });
       const bytes = new Uint8Array(await new Blob([data]).arrayBuffer());
       signal?.throwIfAborted();
       if (size + bytes.length > limit) flush();
@@ -28,5 +28,5 @@ export async function convertBatch(models, files, { format, height, onArchive, o
     } catch (error) { if (signal?.aborted) throw new Error('Operation cancelled'); failed.push({ name: file.name, reason: error.message }); }
     finally { if (asset) { asset.resources.dispose(); disposeObject(asset.object); } }
   }
-  flush(); return { converted, failed, archives };
+  flush(); return { converted, failed, warnings, archives };
 }

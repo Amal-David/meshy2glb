@@ -12,7 +12,7 @@ async function texturePng(texture) {
   return new Uint8Array(await blob.arrayBuffer());
 }
 // texturePng is passed in so that tests can run without a canvas.
-export async function objZip(root, { name = 'model', maxTriangles, limitMessage, readTexture = texturePng } = {}) {
+export async function objZip(root, { name = 'model', maxTriangles, limitMessage, onWarning, readTexture = texturePng } = {}) {
   name = name.replace(/\s+/g, '_'); // some readers stop at a space in mtllib
   const meshes = snapshot(root, { withAttributes: true, maxTriangles, limitMessage }), files = [], images = new Map(), materials = new Map(), taken = new Set();
   const unique = (text, fallback) => { const base = text?.replace(/[^\w.-]+/g, '_') || fallback; let next = base; for (let i = 2; taken.has(next.toLowerCase()); i++) next = `${base}_${i}`; taken.add(next.toLowerCase()); return next; };
@@ -28,7 +28,7 @@ export async function objZip(root, { name = 'model', maxTriangles, limitMessage,
   const srgb = color => color.clone().convertLinearToSRGB().toArray().map(short).join(' '), mtl = [];
   const materialName = async material => {
     if (materials.has(material)) return materials.get(material);
-    const id = unique(material?.name, 'material'), fits = map => !map || placement(map).key === mainPlacement(material).key, lines = [`newmtl ${id}`, 'illum 2']; materials.set(material, id);
+    const id = unique(material?.name, 'material'), fits = map => !map || placement(map).key === mainPlacement(material).key, leftOut = [['normal', material?.normalMap], ['emissive', material?.emissiveMap]].filter(([, map]) => !fits(map)).map(([kind]) => kind), lines = [`newmtl ${id}`, 'illum 2']; materials.set(material, id);
     if (material?.color) lines.push(`Kd ${srgb(material.color)}`);
     if (material?.opacity < 1) lines.push(`d ${short(material.opacity)}`);
     // With a texture the number is only a factor, and alone it would say solid metal.
@@ -36,6 +36,7 @@ export async function objZip(root, { name = 'model', maxTriangles, limitMessage,
     if (material?.map) lines.push(`map_Kd ${await image(material.map)}`);
     if (material?.normalMap && fits(material.normalMap)) lines.push(`norm ${await image(material.normalMap)}`);
     if (material?.emissive && material.emissive.getHex() && fits(material.emissiveMap)) lines.push(`Ke ${srgb(material.emissive)}`, ...(material.emissiveMap ? [`map_Ke ${await image(material.emissiveMap)}`] : []));
+    if (leftOut.length) onWarning?.(`left out the ${leftOut.join(' and ')} texture of ${id}, which is placed differently from its main texture`);
     mtl.push(lines.join('\n')); return id;
   };
   const chunks = [`mtllib ${name}.mtl\n`]; let vertices = 0, coordinates = 0, normals = 0;

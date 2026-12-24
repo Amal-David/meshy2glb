@@ -43,7 +43,7 @@ Pick what to export under **Content**, then a **Format**.
 | Smaller GLB | The same model with textures reduced to **Largest texture** and geometry packed with meshopt. Rigs and clips are kept. Opaque PNG and JPEG textures are saved as JPEG when that is smaller; textures with fully transparent parts stay as they are. three.js and Babylon.js can open packed geometry; Blender and most slicers cannot, so turn **Pack geometry** off for those. |
 | glTF | Self-contained file with embedded resources and supported clips. |
 | OBJ | Geometry and UVs. No `.mtl`, textures or animation. |
-| OBJ with textures (ZIP) | OBJ, `.mtl` and the base color, normal and emissive textures as PNG. OBJ has one set of texture coordinates, so a normal or emissive texture placed differently from the color texture is left out. No animation, and no roughness or metalness maps. |
+| OBJ with textures (ZIP) | OBJ, `.mtl` and the base color, normal and emissive textures as PNG. OBJ has one set of texture coordinates, so a normal or emissive texture placed differently from the color texture is left out, and the app says which. No animation, and no roughness or metalness maps. |
 | STL | Geometry only. Binary STL. **Print-ready** (on by default) writes millimeters at the chosen size, Z up and resting on the bed; turn it off for the model's own units and axes. |
 | 3MF | Geometry only, in millimeters at the chosen size, Z up and resting on the bed. Unlike STL, the file records its unit. |
 | PLY | Geometry, normals and vertex colors. No image textures. |
