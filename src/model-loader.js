@@ -24,7 +24,7 @@ function plainTexture(texture) {
   if (texture.format !== THREE.RGBAFormat || data?.length !== width * height * 4) throw new Error('This model uses a kind of KTX2 texture that cannot be read here');
   const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height; canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data), width, height), 0, 0);
   const plain = new THREE.CanvasTexture(canvas);
-  for (const key of ['name', 'wrapS', 'wrapT', 'magFilter', 'colorSpace', 'channel', 'rotation']) plain[key] = texture[key];
+  for (const key of ['name', 'wrapS', 'wrapT', 'magFilter', 'minFilter', 'colorSpace', 'channel', 'rotation']) plain[key] = texture[key];
   for (const key of ['offset', 'repeat', 'center']) plain[key].copy(texture[key]);
   plain.flipY = false; texture.dispose(); return plain;
 }

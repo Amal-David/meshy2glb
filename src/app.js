@@ -5,7 +5,7 @@ import { loadModel } from './model-loader.js';
 import { baseName, convertBatch } from './batch.js';
 import { workerJob } from './jobs.js';
 import { makePaintInput, paintTransfer, paintedScene } from './paint-adapter.js';
-import { exportModel, download, formatNotes, PAINT_ONLY, SIZED, fileExtension } from './export.js';
+import { exportModel, printExtent, download, formatNotes, PAINT_ONLY, SIZED, fileExtension } from './export.js';
 import { editModel, liveClips, meshParts, turnModel } from './mesh-edit.js';
 import { describeRepair } from './mesh-repair.js';
 import { describePrint, squareCm as area } from './print-check.js';
@@ -97,7 +97,8 @@ function replaceModel(source, object, triangles = source.triangles) {
   show({ ...source, object, animations: liveClips(object, source.animations), triangles, sourceBuffer: null, sourceJson: null, edited: true });
   releaseGeometry(source.object);
 }
-async function edit(action, options, describe, precondition) {
+// verify: checks the edited object before it is shown, and throws if it cannot be used.
+async function edit(action, options, describe, { precondition, verify } = {}) {
   await job(async (signal, current) => {
     precondition?.();
     const source = asset, { parts, apply } = editModel(source.object, action === 'flatten'), result = await inMeshWorker(action, parts, options, signal);
@@ -105,21 +106,24 @@ async function edit(action, options, describe, precondition) {
     // Without a change, keep the source bytes for export.
     if (result.report && !['collapsed', 'loosePieces', 'cut', 'turned', 'filledHoles'].some(name => result.report[name])) { status(describe(result), 'success'); return; }
     const triangles = result.parts.reduce((sum, part) => sum + part.materialIds.length, 0); if (!triangles) throw new Error('That would remove the whole model');
-    replaceModel(source, apply(result.parts, result.plane), triangles);
+    const object = apply(result.parts, result.plane); await verify?.(object, signal); if (!current()) return;
+    replaceModel(source, object, triangles);
     status(`${describe(result, triangles)} ${source.triangles.toLocaleString()} → ${triangles.toLocaleString()} triangles.`, 'success');
   });
 }
 $('repair-btn').onclick = () => { status('Repairing the mesh…'); edit('repair', { small: Math.max(0, Number($('repair-size').value) || 0) / 100 }, result => `Repair: ${describeRepair(result.report)}.`); };
 $('reduce-btn').onclick = () => { const target = Number($('reduce-target').value); status('Reducing triangles…'); edit('reduce', { target }, (_, triangles) => triangles > target * 1.01 ? 'Stopped above the target, because going lower would tear texture or material borders.' : 'Reduced.'); };
 const printScale = () => Number($('print-scale').value);
+const sameScale = scale => { if (printScale() !== scale) throw new Error('The print size changed meanwhile. Try again.'); };
 function needClosedMesh() {
   if (!meshCheck) throw new Error('Wait for the mesh check to finish');
   if (!meshCheck.closed || meshCheck.inward === meshCheck.pieces) throw new Error('This needs a closed mesh, to know which side is inside. Repair the mesh first.');
 }
 $('orient-btn').onclick = () => job(async (signal, current) => {
   needClosedMesh(); status('Trying different ways up…');
-  const source = asset, { down, turned, before, after, contact } = await inMeshWorker('orient', meshParts(source.object), { scale: printScale() }, signal);
+  const source = asset, scale = printScale(), { down, turned, before, after, contact } = await inMeshWorker('orient', meshParts(source.object), { scale }, signal);
   if (!current() || asset !== source) return;
+  sameScale(scale);
   if (!turned) { status(`Already the best way up: ${before ? `${area(before)} overhangs` : 'no overhangs'}.`, 'success'); return; }
   replaceModel(source, turnModel(source.object, down));
   status(`Turned. Overhang: ${area(before)} → ${after ? area(after) : 'none'}. ${contact < 0.1 ? 'Little of it touches the bed; a flat base would help.' : `${area(contact)} rests on the bed.`}`, 'success');
@@ -137,7 +141,11 @@ $('lay-btn').onclick = () => {
     replaceModel(source, turnModel(source.object, down)); status('Turned. The picked face is on the bed.', 'success');
   }); });
 };
-$('base-btn').onclick = () => { const scale = printScale(), height = Number($('base-height').value); status('Cutting a flat base…'); edit('flatten', { height: height / scale }, ({ contact }) => `Flat base cut: ${area(contact * scale * scale / 100)} rests on the bed.`, needClosedMesh); };
+$('base-btn').onclick = () => { const scale = printScale(), height = Number($('base-height').value); status('Cutting a flat base…'); edit('flatten', { height: height / scale }, ({ contact }) => `Flat base cut: ${area(contact * scale * scale / 100)} rests on the bed.`, { precondition: needClosedMesh, verify: async (object, signal) => {
+  // Parts with different transforms can round a point they share differently.
+  if (!(await inMeshWorker('check', meshParts(object), undefined, signal)).closed) throw new Error('The base would leave gaps where parts of this model meet. Try another height.');
+  sameScale(scale);
+} }); };
 $('undo-btn').onclick = () => { if (!original || working || exportBusy) return; const edited = asset.object; const format = $('format-select').value; show(original); $('format-select').value = format; updateExport(); original = null; releaseGeometry(edited); status('Back to the model as opened.', 'success'); };
 async function openFiles(fileList) {
   const files = Array.from(fileList), models = files.filter(f => FORMATS.has(extension(f.name)));
@@ -250,7 +258,7 @@ function modelExtent() {
   const mode = $('export-content').value === 'painted' && painted ? 'painted' : 'original';
   if (!extents.has(mode)) {
     if (mode === 'painted') extents.set(mode, bounds(painted.positions).extent);
-    else { const box = new THREE.Box3().setFromObject(asset.object, true); extents.set(mode, box.isEmpty() ? [0, 0, 0] : box.getSize(new THREE.Vector3()).toArray()); }
+    else { let extent = [0, 0, 0]; try { extent = printExtent(asset.object); } catch { /* Nothing to print; the export says why. */ } extents.set(mode, extent); }
   }
   return extents.get(mode);
 }

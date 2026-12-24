@@ -64,6 +64,8 @@ export function editModel(root, flatBase = false) {
 export function liveClips(root, clips = []) {
   // What PropertyBinding.findNode() accepts, collected once: it searches the whole model for every track.
   const known = new Set([undefined, '', '.']); root.traverse(({ name, uuid }) => known.add(name).add(uuid)); root.skeleton?.bones.forEach(({ name }) => known.add(name));
+  // On a turned model, tracks that address the root itself still mean the one inside.
+  if (root.name === TURNED) clips = clips.map(clip => clip.tracks.some(({ name }) => name.startsWith('.')) ? new THREE.AnimationClip(clip.name, clip.duration, clip.tracks.map(track => { if (!track.name.startsWith('.')) return track; const own = track.clone(); own.name = root.children[0].uuid + track.name; return own; }), clip.blendMode) : clip);
   return clips.flatMap(clip => {
     const tracks = clip.tracks.filter(({ name }) => known.has(THREE.PropertyBinding.parseTrackName(name).nodeName));
     return tracks.length === clip.tracks.length ? clip : tracks.length ? new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode) : [];

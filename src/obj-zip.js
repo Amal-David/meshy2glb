@@ -21,17 +21,21 @@ export async function objZip(root, { name = 'model', maxTriangles, limitMessage,
     if (!images.has(key)) { const file = `${unique(texture.name, 'texture')}.png`; images.set(key, file); files.push({ name: file, bytes: await readTexture(texture) }); }
     return images.get(key);
   };
+  // How a texture is placed on the surface. OBJ has one set of coordinates, so the first texture of a
+  // material decides, and one placed differently is left out.
+  const placement = map => { if (map?.matrixAutoUpdate) map.updateMatrix(); const m = map?.matrix.elements ?? [1, 0, 0, 0, 1, 0, 0, 0, 1], down = map ? !map.flipY : false, channel = map?.channel ?? 0; return { m, down, channel, key: `${m}|${down}|${channel}` }; };
+  const mainPlacement = material => placement(material?.map ?? material?.normalMap ?? material?.emissiveMap);
   const srgb = color => color.clone().convertLinearToSRGB().toArray().map(short).join(' '), mtl = [];
   const materialName = async material => {
     if (materials.has(material)) return materials.get(material);
-    const id = unique(material?.name, 'material'), lines = [`newmtl ${id}`, 'illum 2']; materials.set(material, id);
+    const id = unique(material?.name, 'material'), fits = map => !map || placement(map).key === mainPlacement(material).key, lines = [`newmtl ${id}`, 'illum 2']; materials.set(material, id);
     if (material?.color) lines.push(`Kd ${srgb(material.color)}`);
     if (material?.opacity < 1) lines.push(`d ${short(material.opacity)}`);
     // With a texture the number is only a factor, and alone it would say solid metal.
     for (const [key, value, texture] of [['Pr', material?.roughness, material?.roughnessMap], ['Pm', material?.metalness, material?.metalnessMap]]) if (value !== undefined && !texture) lines.push(`${key} ${short(value)}`);
     if (material?.map) lines.push(`map_Kd ${await image(material.map)}`);
-    if (material?.normalMap) lines.push(`norm ${await image(material.normalMap)}`);
-    if (material?.emissive && material.emissive.getHex()) lines.push(`Ke ${srgb(material.emissive)}`, ...(material.emissiveMap ? [`map_Ke ${await image(material.emissiveMap)}`] : []));
+    if (material?.normalMap && fits(material.normalMap)) lines.push(`norm ${await image(material.normalMap)}`);
+    if (material?.emissive && material.emissive.getHex() && fits(material.emissiveMap)) lines.push(`Ke ${srgb(material.emissive)}`, ...(material.emissiveMap ? [`map_Ke ${await image(material.emissiveMap)}`] : []));
     mtl.push(lines.join('\n')); return id;
   };
   const chunks = [`mtllib ${name}.mtl\n`]; let vertices = 0, coordinates = 0, normals = 0;
@@ -43,8 +47,7 @@ export async function objZip(root, { name = 'model', maxTriangles, limitMessage,
     lines(count, i => { const v = sourceIndex[i]; return `v ${exact(p[i * 3])} ${exact(p[i * 3 + 1])} ${exact(p[i * 3 + 2])}${tinted ? ` ${[color.getX(v), color.getY(v), color.getZ(v)].map(value => short(linearToSrgb(value))).join(' ')}` : ''}\n`; });
     // Coordinates as a material's texture places them, written once for all that place it alike. OBJ counts V from the bottom.
     const placed = new Map(), coordinatesFor = material => {
-      const map = material?.map ?? material?.normalMap, set = map?.channel ? geometry.attributes[`uv${map.channel}`] : uv; if (!set) return null; if (map?.matrixAutoUpdate) map.updateMatrix();
-      const m = map?.matrix.elements ?? [1, 0, 0, 0, 1, 0, 0, 0, 1], down = map ? !map.flipY : false, key = `${m}|${down}|${map?.channel ?? 0}`;
+      const { m, down, channel, key } = mainPlacement(material), set = channel ? geometry.attributes[`uv${channel}`] : uv; if (!set) return null;
       if (!placed.has(key)) { placed.set(key, coordinates); coordinates += count; lines(count, i => { const u = set.getX(sourceIndex[i]), v = set.getY(sourceIndex[i]), y = m[1] * u + m[4] * v + m[7]; return `vt ${short(m[0] * u + m[3] * v + m[6])} ${short(down ? 1 - y : y)}\n`; }); }
       return placed.get(key);
     };

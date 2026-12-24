@@ -13,7 +13,7 @@ export const formatNotes = {
   'glb-small': 'For the web and games. Textures above the chosen size shrink and become JPEG; those with fully transparent parts stay as they are; packed geometry uses EXT_meshopt_compression, which three.js, Babylon.js and this app read, but Blender and slicers may not. Turn packing off for those.',
   gltf: 'Self-contained glTF with standard float geometry, supported clips and embedded resources. Unknown extensions may not survive regeneration.',
   obj: 'Geometry and UVs only. This exporter does not produce an MTL or texture package; choose OBJ with textures for that. Animations are omitted.',
-  'obj-zip': 'ZIP with the OBJ, an MTL file and the textures as PNG. Keeps color, normal and emissive textures; no rigs or animation. Unpack it before opening.',
+  'obj-zip': 'ZIP with the OBJ, an MTL file and the textures as PNG. Keeps color, normal and emissive textures, except one placed differently from the color texture; no rigs or animation. Unpack it before opening.',
   stl: 'Geometry only; no colors, textures or animation. STL does not record units, so print-ready output is written in millimeters at the size below. The most widely accepted format for slicers.',
   ply: 'Static geometry, normals and supported vertex colors; no image textures or animation.',
   usdz: 'Static export. Basic/Phong materials are approximated as PBR. This build rejects unsupported groups, rigs and vertex colors rather than silently dropping them.',
@@ -68,6 +68,11 @@ async function plain3mf(root, scale, bed) {
   meshes.forEach(({ indices }, mesh) => { for (let i = 0; i < indices.length; i += 3) { const [a, b, c] = [0, 1, 2].map(k => ids[mesh][indices[i + k]]); if (a !== b && b !== c && c !== a) triangles.push(a, b, c); } });
   const { write3mf } = await import('./print-3mf.js');
   return write3mf([{ name: 'Model', vertices: placed(positions, placement(bounds(positions), scale, bed)), triangles }], ['#cccccc'], 'prusa', 'Model');
+}
+// Size in model units of what the print formats write: visible faces only, without unused vertices.
+export function printExtent(root) {
+  const boxes = snapshot(root, { maxTriangles: Infinity }).map(mesh => bounds(mesh.positions));
+  return [0, 1, 2].map(k => Math.max(...boxes.map(box => box.max[k])) - Math.min(...boxes.map(box => box.min[k])));
 }
 // scale: millimeters per unit, or false for the model's own units and axes. Three.js's exporter
 // leaves out instances and turns mirrored parts inside out.

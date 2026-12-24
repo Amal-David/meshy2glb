@@ -1,8 +1,7 @@
 // Converts several models, one after another, into ZIP archives. One that fails is reported and skipped.
-import * as THREE from 'three';
 import { loadModel } from './model-loader.js';
 import { disposeObject } from './viewer.js';
-import { exportModel, fileExtension, SIZED } from './export.js';
+import { exportModel, fileExtension, printExtent, SIZED } from './export.js';
 import { zip } from './print.js';
 
 // Browsers refuse much larger arrays; past this the results go into a further archive.
@@ -19,9 +18,10 @@ export async function convertBatch(models, files, { format, height, onArchive, o
     let asset = null;
     try {
       asset = await loadModel({ buffer: await file.arrayBuffer(), name: file.name, primaryFile: file, files, signal });
-      const base = baseName(file.name), y = SIZED.has(format) && height > 0 ? new THREE.Box3().setFromObject(asset.object, true).getSize(new THREE.Vector3()).y : 0;
+      const base = baseName(file.name), y = SIZED.has(format) && height > 0 ? printExtent(asset.object)[1] : 0;
       const data = await exportModel(asset, { ...options, signal, format, name: base, scale: y > 0 ? height / y : 1000, printReady: true });
       const bytes = new Uint8Array(await new Blob([data]).arrayBuffer());
+      signal?.throwIfAborted();
       if (size + bytes.length > limit) flush();
       let name = `${base}.${fileExtension(format)}`; for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base} (${i}).${fileExtension(format)}`;
       taken.add(name.toLowerCase()); entries.push({ name, bytes }); size += bytes.length; converted++;

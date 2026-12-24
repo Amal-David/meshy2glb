@@ -6,7 +6,7 @@ import { checkPrint } from '../../src/print-check.js';
 import { repairMeshes } from '../../src/mesh-repair.js';
 import { bestDown, faceDown } from '../../src/orient.js';
 import { flattenBase } from '../../src/flat-base.js';
-import { editModel, meshParts, turnModel } from '../../src/mesh-edit.js';
+import { liveClips, editModel, meshParts, turnModel } from '../../src/mesh-edit.js';
 import { bounds } from '../../src/print.js';
 import { exportModel } from '../../src/export.js';
 import { readDocument } from '../../src/vendor/three-mf/index.js';
@@ -98,4 +98,10 @@ test('plain 3MF is one closed, unpainted body in millimeters on the bed, joined 
   assert.equal(doc.sourceTriangles, 12); assert.doesNotMatch(Object.values(unzipSync(bytes)).map(file => new TextDecoder().decode(file)).join(), /paint_color|mmu_segmentation/);
   const [{ mesh }] = doc.objects.flatMap(object => object.parts), box = bounds(mesh.vertices); assert.equal(mesh.vertices.length, 24); near(checkMesh([{ positions: mesh.vertices, indices: mesh.triangles }]).volume, 2000, 1e-6);
   assert.deepEqual(box.extent, [10, 10, 20]);
+});
+
+test('a clip that moves the root leaves the turn for printing alone', () => {
+  const root = solid(new THREE.BoxGeometry(1, 2, 1)), still = new THREE.Quaternion(), clip = new THREE.AnimationClip('spin', 1, [new THREE.QuaternionKeyframeTrack('.quaternion', [0, 1], [...still, ...still])]);
+  let turned = turnModel(root, [1, 0, 0]), clips = liveClips(turned, [clip]); turned = turnModel(turned, [0, 0, 1]); clips = liveClips(turned, clips); const before = turned.quaternion.clone();
+  assert.ok(before.angleTo(still) > 1); const mixer = new THREE.AnimationMixer(turned); mixer.clipAction(clips[0]).play(); mixer.update(0.5); assert.ok(turned.quaternion.angleTo(before) < 1e-6); assert.equal(clip.tracks[0].name, '.quaternion');
 });

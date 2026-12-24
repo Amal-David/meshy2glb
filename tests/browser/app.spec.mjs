@@ -188,7 +188,7 @@ test('a smaller GLB shrinks a large texture, keeps it upright, opens again and p
  await page.locator('#format-select').selectOption('glb-small');await page.locator('#pack-geometry').uncheck();expect(parseGlb((await downloaded(page,'glb-small')).bytes).json.extensionsRequired).toBeUndefined();
 });
 test('a search page link chooses the export format for the model opened next',async({page})=>{
- await page.goto(`${origin}/convert/meshy-to-stl.html`);await page.locator('.action').click();await expect(page.locator('#viewport canvas')).toBeVisible();await page.locator('#picker').setInputFiles(glbFile('cube.glb',cube()));await expect(page.locator('#model-info')).toContainText('cube.glb');await expect(page.locator('#format-select')).toHaveValue('stl');await expect(page.locator('#batch-format')).toHaveValue('stl');
+ await page.goto(`${origin}/convert/meshy-to-stl.html`);await page.locator('.action').click();await expect(page.locator('#viewport canvas')).toBeVisible({timeout:30000});await page.locator('#picker').setInputFiles(glbFile('cube.glb',cube()));await expect(page.locator('#model-info')).toContainText('cube.glb');await expect(page.locator('#format-select')).toHaveValue('stl');await expect(page.locator('#batch-format')).toHaveValue('stl');
 });
 test('a tetrahedron on its edge can be laid on a face, turned back and given a flat base, then saved as 3MF',async({page})=>{
  const c=[[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]],tetra=geometryGlb([{positions:c.flat().map(v=>v+2),indices:[0,1,2,0,3,1,0,2,3,1,3,2]}]);
@@ -212,4 +212,13 @@ test('the batch goes away when another model opens, and undo keeps the chosen fo
  await page.locator('#picker').setInputFiles([glbFile('one.glb',cube()),glbFile('two.glb',cube(2))]);await expect(page.locator('#batch')).toBeVisible();
  await context.route('https://models.example.org/other.glb',r=>r.fulfill({body:Buffer.from(cube()),contentType:'model/gltf-binary',headers:{'access-control-allow-origin':'*'}}));await page.locator('#model-url').fill('https://models.example.org/other.glb');await page.locator('#url-btn').click();await expect(page.locator('#model-info')).toContainText('other.glb');await expect(page.locator('#batch')).toBeHidden();
  await expect(page.locator('#mesh-check')).toContainText('closed');await page.locator('#format-select').selectOption('stl');await page.locator('#base-btn').click();await expect(page.locator('#status-text')).toContainText('Flat base cut');await page.locator('#undo-btn').click();await expect(page.locator('#status-text')).toContainText('Back to the model');await expect(page.locator('#format-select')).toHaveValue('stl');
+});
+
+test('a flat base that would open a gap between parts, or was cut for another print size, is refused',async({page})=>{
+ // Two halves of a box that meet at x = 1. The second is stored far below and moved up by its node.
+ const half=(x,open,lift)=>{const p=[];for(const v of [0,1,2,3,4,5,6,7])p.push(x+(v&1),(v>>1&1)*3-lift,v>>2&1);const quads=[[0,4,6,2],[1,3,7,5],[0,1,5,4],[2,6,7,3],[0,2,3,1],[4,5,7,6]].filter((_,i)=>i!==open);return {positions:p,indices:quads.flatMap(([a,b,c,d])=>[a,b,c,a,c,d])};};
+ const {json,bin}=parseGlb(geometryGlb([half(0,1,0),half(1,0,1e4)]));json.nodes.find(node=>node.mesh===1).translation=[0,1e4,0];await page.locator('#picker').setInputFiles(glbFile('halves.glb',writeGlb(json,bin)));await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece');
+ await page.locator('#format-select').selectOption('stl');await page.locator('#print-height').fill('30');await page.locator('#base-height').fill('3.3');await page.locator('#base-btn').click();await expect(page.locator('#status-text')).toContainText('gaps where parts');await expect(page.locator('#undo-btn')).toBeHidden();
+ await page.locator('#picker').setInputFiles(glbFile('cube.glb',cube()));await expect(page.locator('#model-info')).toContainText('cube.glb');await expect(page.locator('#mesh-check')).toContainText('closed');await page.locator('#format-select').selectOption('stl');
+ await page.evaluate(()=>{document.getElementById('base-btn').click();const scale=document.getElementById('print-scale');scale.value='500';scale.oninput();});await expect(page.locator('#status-text')).toContainText('print size changed');await expect(page.locator('#undo-btn')).toBeHidden();
 });

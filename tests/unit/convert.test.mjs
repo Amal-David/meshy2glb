@@ -8,7 +8,7 @@ import { decompressGlb } from '../../src/decompress.js';
 import { checkMesh } from '../../src/mesh-check.js';
 import { objZip } from '../../src/obj-zip.js';
 import { unzipSync } from '../../src/vendor/three-mf/chunk-5WIV2BUJ.js';
-import { exportModel } from '../../src/export.js';
+import { exportModel, printExtent } from '../../src/export.js';
 import { bounds } from '../../src/print.js';
 import { geometryGlb, parseGlb, writeGlb } from '../../src/glb.js';
 
@@ -92,4 +92,27 @@ test('STL is in millimeters, Z up and on the bed, with instances written and mir
   const print = await corners({ printReady: true, scale: 10, bed: [100, 100, 100] }); assert.equal(print.length / 9, 36); const { min, max } = bounds(print); assert.deepEqual([min, max], [[15, 45, 0], [85, 55, 40]]);
   const { closed, volume } = checkMesh([{ positions: print, indices: Uint32Array.from({ length: print.length / 3 }, (_, i) => i) }]); assert.equal(closed, true); near(volume, 6000, 1e-6);
   assert.deepEqual(bounds(await corners({})).max, [6.5, 2, 0.5]); await assert.rejects(exportModel({ object: root }, { format: 'stl', printReady: true, scale: 0 }), /millimeters-per-model-unit/);
+});
+
+test('OBJ turns the coordinates of a glow texture upright when it is the only texture', async () => {
+  const glow = new THREE.Texture(); glow.flipY = false; const material = new THREE.MeshStandardMaterial({ emissive: 0xffffff, emissiveMap: glow });
+  const files = unzipSync(await objZip(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material), { readTexture: async () => new Uint8Array([1]) })), [obj, mtl] = ['model.obj', 'model.mtl'].map(name => new TextDecoder().decode(files[name]));
+  assert.match(mtl, /^map_Ke texture\.png$/m); assert.deepEqual(obj.match(/^vt .*/gm), ['vt 0 0', 'vt 0 1', 'vt 1 0', 'vt 1 1']);
+});
+
+test('OBJ leaves out a texture placed differently from the color texture, with its factor', async () => {
+  const at = channel => { const texture = new THREE.Texture(); texture.channel = channel; return texture; }, material = new THREE.MeshStandardMaterial({ map: at(0), normalMap: at(1), emissive: 0xffffff, emissiveMap: at(1) });
+  const files = unzipSync(await objZip(new THREE.Mesh(new THREE.PlaneGeometry(1, 1), material), { readTexture: async () => new Uint8Array([1]) })), mtl = new TextDecoder().decode(files['model.mtl']);
+  assert.match(mtl, /^map_Kd/m); assert.doesNotMatch(mtl, /^(norm|Ke|map_Ke) /m); assert.equal(Object.keys(files).length, 3);
+});
+
+test('neighbors in a smaller GLB share one step even where only one of them reaches the next power of two', async () => {
+  const x = Math.fround(1023.9998168945312), part = xs => ({ positions: xs.flatMap(v => [v, 0, 0, v, 1, 0]), indices: [0, 1, 2, 1, 3, 2] });
+  const packed = await compactGlb(geometryGlb([part([1023.5, x]), part([x, 1024.5])]), { encoder }), back = await decompressGlb(packed, MeshoptDecoder), [left, right] = parseGlb(back).json.meshes.flatMap(mesh => mesh.primitives).map(({ attributes }) => values(back, attributes.POSITION).filter((_, i) => i % 3 === 0));
+  assert.equal(Math.max(...left), Math.min(...right));
+});
+
+test('the print size counts only what is printed', () => {
+  const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 100, 0]), 3)).setIndex([0, 1, 2]), hidden = new THREE.Mesh(new THREE.BoxGeometry(50, 50, 50)); hidden.visible = false;
+  assert.deepEqual(printExtent(new THREE.Group().add(new THREE.Mesh(geometry), hidden)), [1, 1, 0]);
 });

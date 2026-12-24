@@ -5,6 +5,8 @@ import { MAX_BYTES, parseGlb, writeGlb, align4 } from './glb.js';
 
 const SIZE = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4 }, ARRAYS = { 5121: Uint8Array, 5123: Uint16Array, 5125: Uint32Array, 5126: Float32Array };
 const powerBelow = value => Math.floor(Math.log2(value));
+// The smallest step with which a value still fits 24 bits; about what a float itself can hold.
+const finest = value => powerBelow(value) - 21;
 // The exponent of the step that floats of an attribute are rounded to, or null to keep them exact:
 // skin weights must add up to one, and custom attributes may hold ids. Texture coordinates keep
 // 1/32768 of the texture, which stays under a texel at 16K.
@@ -22,13 +24,13 @@ function positionSteps({ scenes = [], nodes = [], meshes = [], accessors }) {
     const key = space[m] ??= `mesh ${m}`; if (!spaces.has(key)) spaces.set(key, { min: [Infinity, Infinity, Infinity], max: [-Infinity, -Infinity, -Infinity] }); const box = spaces.get(key);
     for (const { attributes } of mesh.primitives) { const { min, max } = accessors[attributes.POSITION] ?? {}; if (min && max) for (let c = 0; c < 3; c++) { box.min[c] = Math.min(box.min[c], min[c]); box.max[c] = Math.max(box.max[c], max[c]); } }
   });
-  return space.map(key => { const { min, max } = spaces.get(key), size = Math.max(...max.map((v, c) => v - min[c])); return size > 0 && size < Infinity ? powerBelow(size / 32768) : null; });
+  return space.map(key => { const { min, max } = spaces.get(key), size = Math.max(...max.map((v, c) => v - min[c])); return size > 0 && size < Infinity ? Math.max(powerBelow(size / 32768), finest(Math.max(...max.map(Math.abs), ...min.map(Math.abs)))) : null; });
 }
 // Floats as the exponential filter stores them: a signed 24-bit multiple of 2 ** step. A step too
-// small for the largest value is raised, which leaves about what a float itself can hold.
+// small for the largest value is raised.
 function roundTo(data, step) {
   let most = 0; for (const v of data) { const size = Math.abs(v); if (size > most) most = size; }
-  const exponent = Math.max(-100, step, most ? powerBelow(most) - 21 : -100), unit = 2 ** exponent;
+  const exponent = Math.max(-100, step, most ? finest(most) : -100), unit = 2 ** exponent;
   return { unit, stored: Int32Array.from(data, v => (exponent << 24) | (Math.round(v / unit) & 0xffffff)) };
 }
 
