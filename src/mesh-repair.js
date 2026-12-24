@@ -2,6 +2,7 @@
 // out faces around edges shared by three or more, turns faces to agree with their
 // neighbors, and fills small holes. Never returns more bad edges than it was given. Filled faces reuse the vertices around the hole.
 import { weldMeshes, EdgeIndex, finder } from './vertex-index.js';
+import { checkMesh } from './mesh-check.js';
 
 const ROUNDS = 12;
 export const REPAIR_LIMIT = 1500000;
@@ -209,11 +210,22 @@ export function repairMeshes(parts, { small = 0.02, keepLoose = false, contacts 
 
   const results = parts.map(() => ({ indices: [], materialIds: [], turned: [] }));
   for (const face of faces) { const out = results[face.part]; out.indices.push(...face.source); out.materialIds.push(face.material); out.turned.push(face.turned ? 1 : 0); }
+  // Corners join within a share of the model's size. Once far-off pieces are gone that distance
+  // is smaller, and seams that were joined can come apart. Which corners join depends on their
+  // order, so faces go by material here, as they will in the edited model.
+  if (extent((function* () { for (const { v } of faces) yield* v; })()) < size) {
+    const { openEdges, sharedEdges, flippedEdges } = checkMesh(results.map(({ indices, materialIds }, i) => {
+      const order = Uint32Array.from(materialIds.keys()).sort((a, b) => materialIds[a] - materialIds[b] || a - b), positions = new Float64Array(indices.length * 3);
+      order.forEach((t, at) => { for (let c = 0; c < 9; c++) positions[at * 9 + c] = parts[i].positions[indices[t * 3 + (c - c % 3) / 3] * 3 + c % 3]; });
+      return { positions, indices: Uint32Array.from(indices.keys()) };
+    }), 0);
+    if (openEdges + sharedEdges + flippedEdges > badEdges()) return { report: { worse: true }, parts };
+  }
   return { report, parts: results.map(({ indices, materialIds, turned }) => ({ indices: Uint32Array.from(indices), materialIds: Uint16Array.from(materialIds), turned: Uint8Array.from(turned) })) };
 }
 
 export function describeRepair({ collapsed, loosePieces, cut, turned, filledHoles, largeHoles, splitHoles, touching, worse }) {
-  if (worse) return 'left as it was, because repairing would open more edges than it closes';
+  if (worse) return 'left as it was, because repairing would open new gaps';
   const count = (n, one, many) => n && `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
   const list = [count(loosePieces, 'loose piece removed', 'loose pieces removed'), count(collapsed + cut, 'bad face removed', 'bad faces removed'), count(turned, 'face turned', 'faces turned'), count(filledHoles, 'hole filled', 'holes filled')].filter(Boolean);
   const left = [count(largeHoles, 'hole is larger than the size you set', 'holes are larger than the size you set'), count(splitHoles, 'hole runs across two meshes', 'holes run across two meshes'), count(touching, 'edge is shared by touching surfaces', 'edges are shared by touching surfaces')].filter(Boolean);

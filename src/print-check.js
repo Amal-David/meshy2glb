@@ -73,8 +73,9 @@ export function checkPrint(meshes, { scale, minWall }) {
     }
     if (hits) { found.thinArea += areas[t] * hits / split ** 2; if (thin.length < DRAW_LIMIT) thin.push(t); }
   }
-  const draw = list => { const out = new Float32Array(list.length * 9); list.forEach((t, i) => out.set(corners.subarray(t * 9, t * 9 + 9), i * 9)); return out; };
-  return { ...found, size: printSize(box.extent, scale), minWall, overhangFaces: draw(overhang), thinFaces: draw(thin) };
+  // Relative to the box's corner, as in checkMesh.
+  const draw = list => { const out = new Float32Array(list.length * 9); list.forEach((t, i) => { for (let c = 0; c < 9; c++) out[i * 9 + c] = corners[t * 9 + c] - box.min[c % 3]; }); return out; };
+  return { ...found, origin: [...box.min], size: printSize(box.extent, scale), minWall, overhangFaces: draw(overhang), thinFaces: draw(thin) };
 }
 
 export function describePrint({ size, area, overhangArea, thinArea, minWall }) {

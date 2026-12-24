@@ -5,7 +5,7 @@ import { loadModel } from './model-loader.js';
 import { workerJob } from './jobs.js';
 import { makePaintInput, paintTransfer, paintedScene } from './paint-adapter.js';
 import { exportModel, download, formatNotes, PAINT_ONLY, fileExtension } from './export.js';
-import { editModel, meshParts } from './mesh-edit.js';
+import { editModel, liveClips, meshParts } from './mesh-edit.js';
 import { describeRepair } from './mesh-repair.js';
 import { describePrint } from './print-check.js';
 import { describeMesh } from './mesh-check.js';
@@ -65,7 +65,7 @@ async function runMeshCheck(source) {
 // One set of highlights at a time: 'mesh', 'print' or null.
 function highlight(which) {
   viewer.highlight(which === 'mesh' ? [{ faces: meshCheck.looseFaces, color: 0x3ee6ff, through: true, dots: true }, { edges: meshCheck.badEdges, color: 0xff3b5c, through: true }]
-    : which === 'print' ? [{ faces: printResult.overhangFaces, color: 0xffd23e }, { faces: printResult.thinFaces, color: 0xff6fe0, dots: true }] : null);
+    : which === 'print' ? [{ faces: printResult.overhangFaces, color: 0xffd23e }, { faces: printResult.thinFaces, color: 0xff6fe0, dots: true }] : null, (which === 'mesh' ? meshCheck : printResult)?.origin);
   // Both are located in the original pose.
   if (which && $('animation').value) { $('animation').value = ''; viewer.loadObject(asset.object); }
   for (const [name, button, key] of [['mesh', 'problems-btn', 'problems-key'], ['print', 'print-show-btn', 'print-key']]) { $(button).setAttribute('aria-pressed', String(which === name)); $(key).hidden = which !== name; }
@@ -101,7 +101,7 @@ async function edit(action, options, describe) {
     const triangles = result.parts.reduce((sum, part) => sum + part.materialIds.length, 0); if (!triangles) throw new Error('That would remove the whole model');
     const object = apply(result.parts); original ??= source;
     // Without its source bytes, the GLB export is written from the edited model.
-    show({ ...source, object, triangles, sourceBuffer: null, sourceJson: null, edited: true });
+    show({ ...source, object, animations: liveClips(object, source.animations), triangles, sourceBuffer: null, sourceJson: null, edited: true });
     releaseGeometry(source.object);
     status(`${describe(result, triangles)} ${source.triangles.toLocaleString()} → ${triangles.toLocaleString()} triangles.`, 'success');
   });

@@ -4,6 +4,7 @@ import { weldMeshes, EdgeIndex, finder } from './vertex-index.js';
 
 // meshes: [{ positions, indices }] in one shared space, as snapshot() returns them.
 // Counts are exact; badEdges and looseFaces stop at drawLimit so drawing them stays possible.
+// Both are relative to `origin`, since 32-bit floats would collapse them far from zero.
 export function checkMesh(meshes, drawLimit = 500000) {
   const total = meshes.reduce((sum, mesh) => sum + mesh.indices.length / 3, 0);
   const welded = weldMeshes(meshes), joined = welded.positions, edges = new EdgeIndex(Math.ceil(total * 1.5));
@@ -25,7 +26,7 @@ export function checkMesh(meshes, drawLimit = 500000) {
     uses[edgeOf[i]]++; if (a < b) forward[edgeOf[i]]++;
     parent[find(a)] = find(b);
   }
-  const point = (out, at, id) => { for (let k = 0; k < 3; k++) out[at + k] = joined[id * 3 + k]; };
+  const origin = [0, 1, 2].map(k => joined[k] ?? 0), point = (out, at, id) => { for (let k = 0; k < 3; k++) out[at + k] = joined[id * 3 + k] - origin[k]; };
 
   let openEdges = 0, sharedEdges = 0, flippedEdges = 0; const bad = [];
   for (let e = 0; e < edges.count; e++) {
@@ -55,7 +56,7 @@ export function checkMesh(meshes, drawLimit = 500000) {
   for (const piece of solid.values()) { if (piece.volume < 0) inward++; volume += piece.volume; }
   // An inward piece can be a hollow or a mistake, so the total would be a guess.
   if (inward) volume = null;
-  return { closed, openEdges, sharedEdges, flippedEdges, pieces: pieceFaces.size, inward, volume, badEdges, looseFaces, partial: badCount > drawLimit || loose > drawLimit };
+  return { closed, openEdges, sharedEdges, flippedEdges, pieces: pieceFaces.size, inward, volume, origin, badEdges, looseFaces, partial: badCount > drawLimit || loose > drawLimit };
 }
 
 export function describeMesh({ closed, openEdges, sharedEdges, flippedEdges, pieces, inward }) {
