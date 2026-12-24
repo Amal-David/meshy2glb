@@ -5,7 +5,7 @@ import { weld, bounds, placement, placed, splitByColor, stlBytes, zip } from './
 
 export function makePaintInput(root) {
   const limit = PAINT_LIMITS.input.toLocaleString('en-US');
-  const meshes = snapshot(root, { withAttributes: true, maxTriangles: PAINT_LIMITS.input, limitMessage: `This model has more than ${limit} visible triangles, the paint limit. Other exports are not limited this way. To paint it, reduce the mesh first (for example Meshy remesh or Blender Decimate) and reopen it.` }), materials = [], materialMap = new Map();
+  const meshes = snapshot(root, { withAttributes: true, maxTriangles: PAINT_LIMITS.input, limitMessage: `This model has more than ${limit} visible triangles, the paint limit. Other exports are not limited this way. To paint it, reduce its triangles first under Check and fix, which takes up to 5,000,000, or in a program such as Blender.` }), materials = [], materialMap = new Map();
   let pixels = 0;
   const mapMaterial = material => {
     if (materialMap.has(material)) return materialMap.get(material);

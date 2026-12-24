@@ -12,7 +12,8 @@ from urllib.request import Request, urlopen
 
 BASE = 'https://amal-david.github.io/meshy2glb/'
 FILES = ['index.html', 'src/app.js', 'src/style.css', 'src/input.js', 'src/surface.js',
-         'src/paint-worker.js', 'src/vendor/three-mf/index.js', 'docs/INTEGRATIONS.md']
+         'src/paint-worker.js', 'src/vendor/three-mf/index.js', 'src/mesh-worker.js',
+         'src/vendor/meshoptimizer/meshopt_simplifier.js', 'docs/INTEGRATIONS.md']
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED = {name: sha256((ROOT / name).read_bytes()).hexdigest() for name in FILES}
 SHA = os.environ.get('EXPECTED_SHA', 'manual')
@@ -37,7 +38,7 @@ for attempt in range(1, 31):
         summary = os.environ.get('GITHUB_STEP_SUMMARY')
         if summary:
             with open(summary, 'a', encoding='utf-8') as stream:
-                stream.write(f'## Live site verified\n\n[{BASE}]({BASE})\n\nEight published files match commit `{SHA}` byte-for-byte.\n')
+                stream.write(f'## Live site verified\n\n[{BASE}]({BASE})\n\n{len(FILES)} published files match commit `{SHA}` byte-for-byte.\n')
         break
     if attempt == 30:
         raise SystemExit('Pages has not published the expected files; inspect the Pages build before announcing deployment.')

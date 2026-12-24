@@ -4,7 +4,7 @@
 [![Live site](https://github.com/Amal-David/meshy2glb/actions/workflows/pages-smoke.yml/badge.svg)](https://github.com/Amal-David/meshy2glb/actions/workflows/pages-smoke.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A browser app that opens `.meshy` files and other 3D models, lets you inspect them, and exports them as GLB, glTF, OBJ, STL, PLY, USDZ or a painted 3MF for 3D printing.
+A browser app that opens `.meshy` files and other 3D models, lets you inspect, repair and simplify them, and exports them as GLB, glTF, OBJ, STL, PLY, USDZ or a painted 3MF for 3D printing.
 
 **[Open the app → amal-david.github.io/meshy2glb](https://amal-david.github.io/meshy2glb/)**
 
@@ -18,6 +18,7 @@ Conversion runs in your browser. Models are not uploaded anywhere, and there is 
 - [Quick start](#quick-start)
 - [Supported formats](#supported-formats)
 - [Usage](#usage)
+- [Check and fix](#check-and-fix)
 - [Texture to paint (experimental)](#texture-to-paint-experimental)
 - [Chrome extension (optional)](#chrome-extension-optional)
 - [How `.meshy` decoding works](#how-meshy-decoding-works)
@@ -38,13 +39,14 @@ Conversion runs in your browser. Models are not uploaded anywhere, and there is 
 - **Export.** GLB, glTF, OBJ, STL, PLY and USDZ. The app shows what each format keeps and drops before you export.
 - **Texture to paint (experimental).** Reduce a textured model to 2–16 colors and export a painted 3MF for PrusaSlicer 2, Bambu Studio or OrcaSlicer.
 - **Print preparation.** Pick your printer (Bambu Lab, Snapmaker or Prusa presets) to cap the colors at what it can load, set the print height in millimeters, check the model against the build volume, and export one body per color for slicers that do not read paint data.
+- **Check and fix.** See whether a model is closed, highlight holes, bad edges and loose pieces, repair them, reduce the triangle count with textures intact, and find overhangs and thin walls at your print size.
 - **Chrome extension (optional).** Save the visible geometry from a Three.js viewer on a page you are allowed to export from.
 
 ## Quick start
 
 1. Open **[amal-david.github.io/meshy2glb](https://amal-david.github.io/meshy2glb/)**.
 2. Drop a model onto the page, click **Choose files**, or paste a URL and click **Open URL**. To try the app without a file, click **Try a textured sample**.
-3. Inspect the model in the viewer.
+3. Inspect the model in the viewer. **Check and fix** says whether the mesh is closed and offers repairs.
 4. In **Export**, pick the content and format, then click **Export**.
 
 To run it on your own machine instead, see [Development](#development).
@@ -99,11 +101,57 @@ Pick what to export under **Content**, then a **Format**:
 
 | Content | What you get |
 | --- | --- |
-| Original asset | The model as loaded. A plain GLB exports byte for byte. A `.meshy` file, or a GLB using meshopt compression or quantization, exports as a decoded GLB with standard float geometry. |
+| Original asset (**Edited model** after a repair or reduction) | The model as loaded, or with your edits. A plain GLB without edits exports byte for byte; an edited one is written anew. A `.meshy` file, or a GLB using meshopt compression or quantization, exports as a decoded GLB with standard float geometry. |
 | Painted static snapshot | The limited-color result from [Texture to paint](#texture-to-paint-experimental), as a vertex-colored GLB or a painted 3MF. |
 | Displayed geometry only (static) | The current pose baked into a static GLB, without textures, normals, rigs or animation. GLB only, up to 5,000,000 triangles. |
 
 **Slicers (Bambu Studio, PrusaSlicer, OrcaSlicer).** Meshy stores positions as quantized integers, which strict importers report as a file with no geometry. GLB and glTF exports are now written with standard float geometry to avoid that. For printing, **STL** (geometry only) or a **Painted 3MF** are still the formats slicers handle best.
+
+## Check and fix
+
+![A damaged lamp with Show problems on: holes outlined in red and a loose ball in cyan](docs/images/check.png)
+
+Every model is checked when it opens. The **Check and fix** panel shows the result and can repair the mesh, reduce its triangles and look for printing trouble. **Undo all edits** returns to the model as opened.
+
+For a damaged or very large model, work in this order: repair, reduce, then check for printing. If the model has more than 1,500,000 triangles, reduce it first.
+
+### Mesh check
+
+| Finding | Meaning |
+| --- | --- |
+| Closed | Every edge joins exactly two faces, so the model has a definite inside. |
+| Open edges | Edges with only one face: the rim of a hole. |
+| Edges shared by three or more faces | Surfaces that meet without forming one solid. |
+| Flipped edges | Two neighboring faces that disagree about which side is out. |
+| Separate pieces | Parts that share no corner with each other. Normal for a multi-part model; many tiny ones are usually debris. |
+| Pieces facing inward | Either a hollow inside the model or a part turned inside out. |
+
+**Show problems** marks the bad edges in red and everything except the largest piece in cyan, including what is hidden behind other surfaces. It draws up to 500,000 of each and says so when there are more; the counts are always complete. For a closed model, the export panel also shows the solid volume in cm³ at the chosen print size; where closed pieces overlap, the overlap is counted twice, and no volume is shown when a piece faces inward.
+
+The check covers the model as opened or edited, not a painted snapshot, up to 5,000,000 triangles.
+
+### Repair
+
+**Repair mesh** removes loose pieces, cuts out faces around edges shared by three or more, turns faces to agree with their neighbors, and fills holes. It only removes pieces and fills holes smaller than the size you set, as a percentage of the model's diagonal (2% by default). Raise it to close larger holes; larger loose parts go too, but the largest piece always stays.
+
+The mesh check runs again afterwards, and the status line names what was left as it is. Filled holes stretch the surrounding texture over the gap. A hole that runs across two meshes stays open; loaders often make one mesh per material. Solids that only touch along an edge, such as diagonal cubes, stay whole and still count as a shared edge, unless the contact is smaller than 2% of the model. If a repair would leave more bad edges than it started with, the model stays unchanged. Repair takes up to 1,500,000 triangles.
+
+### Reduce triangles
+
+Set a target and click **Reduce triangles**, for example to bring a model under the 500,000-triangle paint limit. Textures, normals, vertex colors, rigs and animation clips stay attached. If going lower would tear a texture or a border between materials, the app stops above the target and says so.
+
+A strong reduction can make parts of the surface touch. The app closes these spots again where it can, and the mesh check shows any that remain.
+
+Models that repeat a mesh by instancing cannot be repaired or reduced.
+
+### Check for printing
+
+**Check for printing** needs a closed mesh. At the current print size it reports:
+
+- **Overhangs:** surfaces tilted more than 45° past vertical that do not rest on the bed.
+- **Thin walls:** places where the opposite side is closer than the thickness you set (0.8 mm by default, two lines of a 0.4 mm nozzle).
+
+Overhangs are drawn in yellow and thin walls in pink. The check assumes the model prints upright as exported. It does not look for thin gaps, parts that start in mid-air, or bridges that print without support, so check the sliced preview too.
 
 ## Texture to paint (experimental)
 
@@ -145,9 +193,9 @@ The first body is the whole model in the color that covers the most area. Every 
 
 On thin features, where the model is thinner than twice the color depth, skins from opposite sides can overlap; reduce the depth if that happens. These exports have been checked for closed, correctly oriented bodies and against the 3MF reader, but not yet in every slicer, so preview the sliced result before printing.
 
-Painting accepts models of up to 500,000 visible triangles and produces at most 1,000,000. A larger model needs reducing first, for example with Meshy's remesh or Blender's Decimate modifier; the other exports do not have this limit.
+Painting accepts models of up to 500,000 visible triangles and produces at most 1,000,000. Bring a larger model under the limit with [Reduce triangles](#reduce-triangles), or above 5,000,000 triangles with another program such as Blender; the other exports do not have this limit.
 
-The result is a static, painted surface. It does not repair meshes, check printability, keep animation, or handle transparent textures. Details smaller than the chosen resolution may disappear. The color fitting uses Oklab, and cleanup keeps edges where the source texture has strong contrast; [docs/ALGORITHM.md](docs/ALGORITHM.md) has the method, budgets and a benchmark against Texture2Paint.
+The result is a static, painted surface. It does not keep animation or handle transparent textures. Details smaller than the chosen resolution may disappear. The color fitting uses Oklab, and cleanup keeps edges where the source texture has strong contrast; [docs/ALGORITHM.md](docs/ALGORITHM.md) has the method, budgets and a benchmark against Texture2Paint.
 
 The 3MF writer is reused from [EllsworOpan's Texture2Paint](https://github.com/EllsworOpan/Texture2Paint) under its MIT license.
 
@@ -205,7 +253,7 @@ Only convert or export models you own or have permission to use.
 - Draco- and KTX2-compressed glTF files are not decoded.
 - Only `.meshy` version 1 is supported.
 - OBJ export does not include an `.mtl` file or textures.
-- Custom glTF extensions may be lost when a GLB is regenerated rather than passed through.
+- Custom glTF extensions may be lost when a GLB is regenerated rather than passed through, which includes every edited model.
 - The Meshy URL resolver uses an undocumented public endpoint and can stop working without notice.
 
 ## Troubleshooting
@@ -218,6 +266,9 @@ Only convert or export models you own or have permission to use.
 | Nothing works when running locally | WebCrypto needs a secure origin. Serve over `http://localhost` (as `./start.sh` does) or HTTPS, not `file://` or a LAN IP. |
 | USDZ export is refused | The model has rigs, instancing, multiple materials or vertex colors. Export GLB instead. |
 | A 3MF or STL prints at the wrong size | Set **Height (mm)** in the export panel before exporting; the panel shows the resulting print size. |
+| "This check needs a closed mesh" | Click **Repair mesh** first. If holes remain, raise **Small means under** and repair again. |
+| A repair leaves holes open | They are larger than the size you set, or they run across two meshes. The status line says which. |
+| The model is too large to paint | Lower it to 500,000 triangles or fewer with **Reduce triangles**. Above 5,000,000, reduce it in another program first. |
 | The colors are missing in Luban or Cura | Those slicers do not read paint data. Export **3MF, one body per color** or **STL per color (ZIP)**. |
 
 ## Development
@@ -267,8 +318,15 @@ src/
   contours.js, surface.js  Splits the mesh along color boundaries
   paint-adapter.js         Three.js and 3MF output for painted models
   print.js                 Printer presets, millimeter sizing, bed placement, per-color bodies
+  mesh-worker.js           Runs the mesh tools below off the main thread
+  mesh-check.js            Finds holes, bad edges and loose pieces
+  mesh-repair.js           Closes damaged meshes
+  mesh-reduce.js           Lowers the triangle count
+  print-check.js           Finds overhangs and thin walls
+  mesh-edit.js             Applies repairs and reductions to the loaded model
   print-3mf.js             Fast 3MF writer for large models
   vendor/three-mf/         3MF writer from Texture2Paint (MIT)
+  vendor/meshoptimizer/    Mesh simplifier (MIT)
 extension/                 Chrome extension source
 scripts/                   Extension build, benchmark, Pages check
 tests/                     Unit, legacy decoder and Playwright tests
@@ -288,8 +346,10 @@ docs/                      Longer documentation
 ## Credits
 
 - [three.js](https://threejs.org/): rendering, loaders and exporters (MIT)
-- [meshoptimizer](https://github.com/zeux/meshoptimizer): mesh decompression (MIT)
+- [meshoptimizer](https://github.com/zeux/meshoptimizer): mesh decompression and triangle reduction (MIT)
 - [Texture2Paint](https://github.com/EllsworOpan/Texture2Paint): 3MF writer and cleanup reference (MIT)
+- [Bob](https://github.com/Bndrwe/bob): mesh check (MIT)
+- [Sculta](https://github.com/wrong-nebula/sculta): the idea of checking overhangs and wall thickness (no code used)
 - [Oklab](https://bottosson.github.io/posts/oklab/) by Björn Ottosson: color space for palette fitting
 - [youssef02/meshy2glb](https://github.com/youssef02/meshy2glb), [Pouare514/meshy-downloader](https://github.com/Pouare514/meshy-downloader), [MeshySec](https://github.com/imluri/MeshySec) and [meshy-glb-downloader](https://github.com/Shuvam-Banerji-Seal/meshy-glb-downloader): earlier tools and ideas
 

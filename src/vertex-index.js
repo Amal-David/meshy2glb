@@ -50,16 +50,16 @@ export class EdgeIndex {
     this.table = new Int32Array(size).fill(-1); this.mask = size - 1;
     this.keys = new Int32Array(Math.max(16, expected) * 2); this.count = 0;
   }
+  slot(a, b) {
+    const { table, keys, mask } = this; let slot = mix(mix(0x2545f491, a), b) & mask;
+    for (let found; (found = table[slot]) >= 0 && (keys[found * 2] !== a || keys[found * 2 + 1] !== b);) slot = (slot + 1) & mask;
+    return slot;
+  }
+  // The id of an edge added before, or -1.
+  find(a, b) { return this.table[a < b ? this.slot(a, b) : this.slot(b, a)]; }
   id(a, b) {
     if (a > b) { const swap = a; a = b; b = swap; }
-    let slot = mix(mix(0x2545f491, a), b) & this.mask;
-    const { table, keys } = this;
-    for (;;) {
-      const found = table[slot];
-      if (found < 0) break;
-      if (keys[found * 2] === a && keys[found * 2 + 1] === b) return found;
-      slot = (slot + 1) & this.mask;
-    }
+    const { table } = this, slot = this.slot(a, b); if (table[slot] >= 0) return table[slot];
     const id = this.count++;
     if (id * 2 + 2 > this.keys.length) { const next = new Int32Array(this.keys.length * 2); next.set(this.keys); this.keys = next; }
     this.keys[id * 2] = a; this.keys[id * 2 + 1] = b; table[slot] = id;
@@ -71,6 +71,9 @@ export class EdgeIndex {
     return id;
   }
 }
+
+// Union-find lookup over a parent array, shortening paths as it goes.
+export const finder = parent => i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
 
 // Three welded vertex ids per triangle. Vertices weld only inside one group.
 export function faceVertexIds(triangles, index = new VertexIndex(triangles.length)) {
@@ -85,4 +88,30 @@ export function faceVertexIds(triangles, index = new VertexIndex(triangles.lengt
     for (let e = 0; e < 3; e++) { const p = t.v[e].p; ids[i * 3 + e] = index.id(lastId, p[0], p[1], p[2]); }
   }
   return ids;
+}
+
+// Joins corners of world-space meshes [{ positions }] that share a position. Loaders split
+// a solid into one mesh per material, and generated seams can differ by rounding, so
+// corners join across meshes and within a millionth of the model's size.
+// Returns each mesh's vertex ids and the joined positions.
+export function weldMeshes(meshes) {
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]; let total = 0;
+  for (const { positions } of meshes) { total += positions.length / 3; for (let i = 0; i < positions.length; i++) { const v = positions[i], k = i % 3; if (v < low[k]) low[k] = v; if (v > high[k]) high[k] = v; } }
+  const near = Math.max(...high.map((v, k) => v - low[k])) * 1e-6 || Number.MIN_VALUE, size = near * 16;
+  // Joined vertices are chained per grid cell; only the cells within `near` are searched.
+  const cells = new VertexIndex(Math.ceil(total / 2)), heads = [], next = [], joined = [];
+  const cell = (v, k, side) => Math.floor((v - low[k] + side * near) / size);
+  const ids = meshes.map(({ positions: p }) => {
+    const out = new Int32Array(p.length / 3);
+    for (let i = 0; i < out.length; i++) {
+      const x = p[i * 3], y = p[i * 3 + 1], z = p[i * 3 + 2]; let id = -1;
+      const x0 = cell(x, 0, -1), x1 = cell(x, 0, 1), y0 = cell(y, 1, -1), y1 = cell(y, 1, 1), z0 = cell(z, 2, -1), z1 = cell(z, 2, 1);
+      for (let cx = x0; cx <= x1 && id < 0; cx++) for (let cy = y0; cy <= y1 && id < 0; cy++) for (let cz = z0; cz <= z1 && id < 0; cz++)
+        for (let v = heads[cells.id(0, cx, cy, cz)] ?? -1; v >= 0; v = next[v]) if (Math.abs(joined[v * 3] - x) <= near && Math.abs(joined[v * 3 + 1] - y) <= near && Math.abs(joined[v * 3 + 2] - z) <= near) { id = v; break; }
+      if (id < 0) { id = next.length; const home = cells.id(0, cell(x, 0, 0), cell(y, 1, 0), cell(z, 2, 0)); next.push(heads[home] ?? -1); heads[home] = id; joined.push(x, y, z); }
+      out[i] = id;
+    }
+    return out;
+  });
+  return { ids, positions: joined };
 }

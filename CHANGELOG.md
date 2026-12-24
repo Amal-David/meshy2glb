@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Mesh check.** Each model is checked when it opens for open edges, edges shared by three or more faces, flipped faces and separate pieces. **Show problems** highlights them on the model, and a closed model shows its solid volume at the chosen print size.
+- **Repair mesh.** Removes small loose pieces, cuts out faces that meet badly, turns wrong faces and fills small holes.
+- **Reduce triangles.** Brings a model down to a target count, for example under the paint limit, with textures, colors and rigs intact.
+- **Check for printing.** Finds overhangs past 45° and walls thinner than a chosen thickness at the current print size, and highlights them.
+- **Undo all edits** returns to the model as opened.
+
 ## 0.3.0
 
 ### Added

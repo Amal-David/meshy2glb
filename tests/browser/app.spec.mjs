@@ -100,3 +100,48 @@ test('printer preset caps colors, sizes the print in millimeters and exports one
  await page.locator('#export-content').selectOption('painted');await page.locator('#format-select').selectOption('3mf-parts');await page.screenshot({path:'test-results/print-workflow.png',fullPage:true});
  await page.reload();await expect(page.locator('#printer')).toHaveValue('bambu-a1-mini');
 });
+test('mesh check reports damage, highlights it on request and leaves exports alone',async({page})=>{
+ const positions=[0,0,0,1,0,0,1,1,0,0,1,0,0,0,1,1,0,1,1,1,1,0,1,1],indices=[0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7];
+ const open=async(name,mesh)=>{const buffer=Buffer.from(geometryGlb([mesh]));await page.locator('#picker').setInputFiles({name,mimeType:'model/gltf-binary',buffer});await expect(page.locator('#model-info')).toContainText(name);return buffer;};
+ const view=()=>page.locator('#viewport canvas').screenshot();
+ const leaky=await open('leaky.glb',{positions,indices:indices.slice(3)});await expect(page.locator('#mesh-check')).toContainText('not closed. 3 open edges, 1 piece');
+ const before=await view();await page.locator('#problems-btn').click();await expect(page.locator('#problems-key')).toBeVisible();await expect.poll(async()=>(await view()).equals(before)).toBe(false);
+ expect((await downloaded(page,'glb')).bytes.equals(leaky)).toBe(true);
+ await page.locator('#format-select').selectOption('stl');await page.locator('#print-height').fill('100');await expect(page.locator('#print-size')).not.toContainText('volume');
+ await page.locator('#problems-btn').click();await expect.poll(async()=>(await view()).equals(before)).toBe(true);
+ await page.locator('#problems-btn').click();await open('sound.glb',{positions,indices});await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece.');
+ await expect(page.locator('#problems-btn')).toBeHidden();await expect(page.locator('#problems-key')).toBeHidden();
+ await page.locator('#format-select').selectOption('stl');await page.locator('#print-height').fill('100');await expect(page.locator('#print-size')).toContainText('Solid volume: 1,000 cm³');
+});
+test('repair closes a damaged model, exports the edit, and undo brings back the original bytes',async({page})=>{
+ const positions=[0,0,0,1,0,0,1,1,0,0,1,0,0,0,1,1,0,1,1,1,1,0,1,1],indices=[0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7];
+ const leaky=Buffer.from(geometryGlb([{positions,indices:indices.slice(3)}])),triangles=glb=>{const {json}=parseGlb(glb);return json.accessors[json.meshes[0].primitives[0].indices].count/3;};
+ await page.locator('#picker').setInputFiles({name:'leaky.glb',mimeType:'model/gltf-binary',buffer:leaky});await expect(page.locator('#mesh-check')).toContainText('not closed');
+ await page.locator('#print-check-btn').click();await expect(page.locator('#status-text')).toContainText('needs a closed mesh');
+ await page.locator('#repair-btn').click();await expect(page.locator('#status-text')).toContainText('1 hole is larger than the size you set');await expect(page.locator('#mesh-check')).toContainText('3 open edges');
+ await page.locator('#repair-size').fill('100');await page.locator('#repair-btn').click();await expect(page.locator('#status-text')).toContainText('1 hole filled');await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece.');
+ const fixed=await downloaded(page,'glb');expect(fixed.name).toBe('leaky-edited.glb');expect(triangles(fixed.bytes)).toBe(12);expect((await validator.validateBytes(new Uint8Array(fixed.bytes))).issues.numErrors).toBe(0);
+ await page.locator('#format-select').selectOption('stl');await page.locator('#print-height').fill('50');await page.locator('#print-check-btn').click();await expect(page.locator('#print-check')).toContainText('At 50 × 50 × 50 mm: no overhangs');
+ await page.locator('#min-wall').fill('60');await expect(page.locator('#print-check')).toBeEmpty();await page.locator('#print-check-btn').click();await expect(page.locator('#print-check')).toContainText('150.0 cm² (100% of the surface)');await expect(page.locator('#print-key')).toBeVisible();
+ await page.locator('#print-height').fill('80');await expect(page.locator('#print-check')).toBeEmpty();await expect(page.locator('#print-key')).toBeHidden();
+ await page.locator('#undo-btn').click();await expect(page.locator('#mesh-check')).toContainText('not closed');await expect(page.locator('#undo-btn')).toBeHidden();
+ const back=await downloaded(page,'glb');expect(back.name).toBe('leaky.glb');expect(back.bytes.equals(leaky)).toBe(true);
+});
+test('reduction keeps textures, materials, mirrored nodes and clips',async({page})=>{
+ const bytes=await page.evaluate(async()=>{
+  const THREE=await import('three'),{GLTFExporter}=await import('three/addons/exporters/GLTFExporter.js'),canvas=document.createElement('canvas');canvas.width=canvas.height=8;canvas.getContext('2d').fillRect(0,0,8,8);
+  const geometry=new THREE.SphereGeometry(1,64,48),half=geometry.index.count/2;geometry.addGroup(0,half,0);geometry.addGroup(half,half,1);
+  const mesh=new THREE.Mesh(geometry,[new THREE.MeshStandardMaterial({map:new THREE.CanvasTexture(canvas)}),new THREE.MeshStandardMaterial({color:0xff0000})]);mesh.name='Ball';mesh.scale.x=-1;const scene=new THREE.Scene();scene.add(mesh);
+  const clip=new THREE.AnimationClip('Turn',1,[new THREE.VectorKeyframeTrack('Ball.position',[0,1],[0,0,0,0,1,0])]);
+  return [...new Uint8Array(await new GLTFExporter().parseAsync(scene,{binary:true,animations:[clip]}))];
+ });
+ await page.locator('#picker').setInputFiles({name:'ball.glb',mimeType:'model/gltf-binary',buffer:Buffer.from(bytes)});await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece.');
+ await page.locator('#reduce-target').fill('1500');await page.locator('#reduce-btn').click();await expect(page.locator('#status-text')).toContainText('Reduced.');
+ // Inward faces would show here if the mirrored winding were not restored.
+ await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece.');
+ const {json}=parseGlb((await downloaded(page,'glb')).bytes),primitives=json.meshes.flatMap(mesh=>mesh.primitives);
+ expect(primitives).toHaveLength(2);expect(primitives.reduce((sum,p)=>sum+json.accessors[p.indices].count/3,0)).toBeLessThanOrEqual(1500);
+ expect(primitives.every(p=>p.attributes.TEXCOORD_0!==undefined)).toBe(true);expect(json.materials).toHaveLength(2);expect(json.images).toHaveLength(1);expect(json.animations).toHaveLength(1);
+ expect(json.accessors[primitives[0].attributes.POSITION].count).toBeLessThan(2000);
+ await page.locator('#undo-btn').click();await expect(page.locator('#model-info')).toContainText('6,016 triangles');
+});

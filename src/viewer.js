@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 export function eachMaterial(root, fn) {
   const seen = new Set(); root?.traverse(o => { if (o.material) for (const m of [].concat(o.material)) if (m && !seen.has(m)) { seen.add(m); fn(m); } });
 }
@@ -53,6 +56,24 @@ export class Viewer {
     const distance = radius / Math.sin(fov / 2) * 1.15;
     this.camera.position.copy(center).add(new THREE.Vector3(1, 0.65, 1).normalize().multiplyScalar(distance));
     this.camera.near = radius / 1000; this.camera.far = distance + radius * 100; this.camera.updateProjectionMatrix(); this.controls.target.copy(center); this.controls.update(); this.dirty = true;
+  }
+  // Draws findings over the model: [{ edges | faces, color, through, dots }], or null for none.
+  // through: also show parts behind the model. dots: keep tiny faces visible at any zoom.
+  highlight(layers) {
+    if (this.marks) { this.scene.remove(this.marks); disposeObject(this.marks); this.marks = null; }
+    if (layers) {
+      this.marks = new THREE.Group();
+      layers.forEach(({ edges, faces, color, through, dots }, order) => {
+        const add = object => { object.renderOrder = order + 1; object.frustumCulled = false; this.marks.add(object); }, style = { color, transparent: true, depthTest: !through, toneMapped: false };
+        if (edges?.length) add(new LineSegments2(new LineSegmentsGeometry().setPositions(edges), new LineMaterial({ ...style, linewidth: 3 })));
+        if (!faces?.length) return;
+        const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(faces, 3));
+        add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ ...style, side: THREE.DoubleSide, polygonOffset: !through, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+        if (dots) add(new THREE.Points(geometry, new THREE.PointsMaterial({ ...style, size: 6, sizeAttenuation: false })));
+      });
+      this.scene.add(this.marks);
+    }
+    this.dirty = true;
   }
   setWireframe(on) { this.wireframe = on; eachMaterial(this.currentModel, m => m.wireframe = on); this.dirty = true; }
   setEnvIntensity(v) { this.envIntensity = v; eachMaterial(this.currentModel, m => m.envMapIntensity = v); this.dirty = true; }

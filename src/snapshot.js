@@ -47,7 +47,7 @@ export function snapshot(root, { selected, maxTriangles = 250000, withAttributes
         if (!node.instanceMatrix?.array) throw new Error('Instance transforms are unavailable');
         m = multiply(m, Array.from(node.instanceMatrix.array.slice(instance * 16, instance * 16 + 16)));
       }
-      const flip = mirrored(m), positions = [], indices = [], materialIds = [], sourceIndex = [];
+      const flip = mirrored(m), positions = [], indices = [], materialIds = [], sourceIndex = [], hidden = [];
       remap?.fill(-1);
       const read = index => {
         if (!remap || !Number.isInteger(index) || index >= vertexCount || index < 0) throw new Error(remap ? 'Invalid geometry index' : 'Missing or invalid vertex attribute');
@@ -69,13 +69,13 @@ export function snapshot(root, { selected, maxTriangles = 250000, withAttributes
       for (let at = start; at < end; at += 3) {
         let materialIndex = 0;
         if (groups) { const group = groups.find(g => at >= g.start && at < g.start + g.count); materialIndex = group?.materialIndex ?? 0; }
-        if (materials[materialIndex]?.visible === false) continue;
+        if (materials[materialIndex]?.visible === false) { if (withAttributes) hidden.push({ material: materialIndex, corners: [0, 1, 2].map(k => ix ? ix.getX(at + k) : at + k) }); continue; }
         if (++total > maxTriangles) throw new Error(limitMessage ?? `Snapshot exceeds ${maxTriangles.toLocaleString('en-US')} triangles; select fewer meshes`);
         const a = read(ix ? ix.getX(at) : at), b = read(ix ? ix.getX(at + 1) : at + 1), c = read(ix ? ix.getX(at + 2) : at + 2);
         if (flip) indices.push(a, c, b); else indices.push(a, b, c);
         materialIds.push(materialIndex);
       }
-      if (indices.length) output.push({ id: `${id}:${instance}`, name: node.name || 'Mesh', positions, indices, materialIds, ...(withAttributes ? { materials, geometry: geo, sourceIndex, instance, instanceColor: node.instanceColor } : {}) });
+      if (indices.length) output.push({ id: `${id}:${instance}`, name: node.name || 'Mesh', positions, indices, materialIds, ...(withAttributes ? { node, materials, geometry: geo, sourceIndex, hidden, instance, instanceColor: node.instanceColor } : {}) });
     }
   }
   if (!output.length) throw new Error('No selected visible geometry');
