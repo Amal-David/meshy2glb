@@ -5,7 +5,8 @@ import { VertexIndex, EdgeIndex } from './vertex-index.js';
 // meshes: [{ positions, indices }] in one shared space, as snapshot() returns them.
 // Corners at the same position join even across meshes: loaders split a solid into
 // one mesh per material, and an STL holds nothing but positions.
-export function checkMesh(meshes) {
+// Counts are exact; badEdges and looseFaces stop at drawLimit so drawing them stays possible.
+export function checkMesh(meshes, drawLimit = 500000) {
   const total = meshes.reduce((sum, mesh) => sum + mesh.indices.length / 3, 0);
   const vertices = new VertexIndex(Math.ceil(total / 2)), edges = new EdgeIndex(Math.ceil(total * 1.5));
   const ids = new Int32Array(total * 3), edgeOf = new Int32Array(total * 3); let faces = 0;
@@ -33,7 +34,7 @@ export function checkMesh(meshes) {
   let openEdges = 0, sharedEdges = 0, flippedEdges = 0; const bad = [];
   for (let e = 0; e < edges.count; e++) {
     if (uses[e] === 1) openEdges++; else if (uses[e] > 2) sharedEdges++; else if (forward[e] !== 1) flippedEdges++; else continue;
-    bad.push(e);
+    if (bad.length < drawLimit) bad.push(e);
   }
   const badEdges = new Float32Array(bad.length * 6);
   bad.forEach((e, i) => { point(badEdges, i * 6, edges.keys[e * 2]); point(badEdges, i * 6 + 3, edges.keys[e * 2 + 1]); });
@@ -41,12 +42,12 @@ export function checkMesh(meshes) {
   const pieceFaces = new Map();
   for (let t = 0; t < faces; t++) { const root = find(ids[t * 3]); pieceFaces.set(root, (pieceFaces.get(root) ?? 0) + 1); }
   let main = -1; for (const [root, count] of pieceFaces) if (main < 0 || count > pieceFaces.get(main)) main = root;
-  const looseFaces = new Float32Array((faces - (pieceFaces.get(main) ?? 0)) * 9);
-  if (looseFaces.length) for (let t = 0, at = 0; t < faces; t++) if (find(ids[t * 3]) !== main) for (let k = 0; k < 3; k++, at += 3) point(looseFaces, at, ids[t * 3 + k]);
+  const loose = faces - (pieceFaces.get(main) ?? 0), looseFaces = new Float32Array(Math.min(loose, drawLimit) * 9);
+  for (let t = 0, at = 0; at < looseFaces.length; t++) if (find(ids[t * 3]) !== main) for (let k = 0; k < 3; k++, at += 3) point(looseFaces, at, ids[t * 3 + k]);
 
   // An open or inconsistently wound surface has no defined inside.
-  const closed = faces > 0 && !bad.length;
-  return { closed, openEdges, sharedEdges, flippedEdges, pieces: pieceFaces.size, volume: closed ? signedVolume(vertices.keys, ids, faces) : null, badEdges, looseFaces };
+  const badCount = openEdges + sharedEdges + flippedEdges, closed = faces > 0 && !badCount;
+  return { closed, openEdges, sharedEdges, flippedEdges, pieces: pieceFaces.size, volume: closed ? signedVolume(vertices.keys, ids, faces) : null, badEdges, looseFaces, partial: badCount > drawLimit || loose > drawLimit };
 }
 
 // Measured from the first vertex, so a model far from the origin keeps its precision.

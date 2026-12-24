@@ -47,6 +47,14 @@ test('separate closed pieces stay closed, and the smaller one is the loose one',
   assert.ok(result.looseFaces.every((v, i) => i % 3 || v >= 5));
 });
 
+test('the drawing limit trims what is drawn, never the counts', () => {
+  const apart = [cube(0, faces.slice(1)), cube(5)], full = checkMesh(apart), limited = checkMesh(apart, 2);
+  assert.deepEqual(summary(limited), summary(full));
+  assert.deepEqual([full.partial, full.badEdges.length / 6, full.looseFaces.length / 9], [false, 3, 11]);
+  assert.deepEqual([limited.partial, limited.badEdges.length / 6, limited.looseFaces.length / 9], [true, 2, 2]);
+  assert.equal(checkMesh([cube(0, faces.slice(1))], 0).closed, false);
+});
+
 test('inside-out solids have a negative volume; collapsed triangles are ignored', () => {
   const inward = checkMesh([cube(0, faces.map(([a, b, c]) => [a, c, b]))]);
   assert.equal(inward.closed, true); assert.ok(Math.abs(inward.volume + 1) < 1e-12);

@@ -118,7 +118,7 @@ Every model is checked when it opens. The result is at the bottom of the **Expor
 | Flipped edges | Two neighboring faces that disagree about which side is out. |
 | Separate pieces | Parts that share no corner with each other. Normal for a multi-part model; many tiny ones are usually debris. |
 
-**Show problems** marks the bad edges in red and everything except the largest piece in cyan, including what is hidden behind other surfaces. A closed model also shows its solid volume in cm³ at the chosen print size; where closed pieces overlap, the overlap is counted twice.
+**Show problems** marks the bad edges in red and everything except the largest piece in cyan, including what is hidden behind other surfaces. It draws up to 500,000 of each and says so when there are more; the counts are always complete. A closed model also shows its solid volume in cm³ at the chosen print size; where closed pieces overlap, the overlap is counted twice.
 
 The check covers the model as opened, not a painted snapshot, up to 5,000,000 triangles. It only reports: it does not repair the model or change any export, and it does not look at wall thickness or overhangs.
 

@@ -53,7 +53,7 @@ async function runMeshCheck(source) {
     const result = await workerJob('./mesh-worker.js', meshes, { signal, transfer: meshes.flatMap(mesh => [mesh.positions.buffer, mesh.indices.buffer]) });
     if (signal.aborted) return;
     meshCheck = result; $('mesh-check').textContent = describeMesh(result); $('mesh-check').dataset.kind = result.volume > 0 ? 'success' : 'error';
-    $('problems-btn').hidden = !(result.badEdges.length || result.looseFaces.length); updateSize();
+    $('problems-btn').hidden = !(result.badEdges.length || result.looseFaces.length); $('problems-partial').hidden = !result.partial; updateSize();
   } catch (error) { if (!signal.aborted) $('mesh-check').textContent = `Mesh check not available: ${error.message}`; }
 }
 function showProblems(on) { viewer.showProblems(on ? meshCheck : null); $('problems-btn').setAttribute('aria-pressed', String(on)); $('problems-key').hidden = !on; }
