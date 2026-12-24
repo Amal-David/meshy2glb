@@ -61,7 +61,7 @@ Choose or drop several models at once, or a folder of them. The first one opens 
 - For STL and 3MF, **Height each (mm)** gives every model the same height. Without one, a model unit becomes 1000 mm.
 - Smaller GLB uses 2048 px textures and packed geometry.
 - Models are converted one after another. One that fails is listed with the reason, and the others still convert.
-- A new ZIP starts when one would grow past 1 GiB.
+- A new ZIP starts when one would grow past 1 GiB, or when the browser has no memory for a larger one. Your browser may ask whether the page may download several files.
 - Every model is converted as it is in its file; repairs and other edits to the open model are not part of the ZIP.
 
 ## Check and fix

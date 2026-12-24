@@ -176,7 +176,7 @@ $('batch-btn').onclick = () => batch && job(async (signal, current) => {
   });
   if (!current()) return;
   for (const { name, reason } of [...failed, ...warnings]) { const item = document.createElement('li'); item.textContent = `${name}: ${reason}`; $('batch-failed').append(item); }
-  status(`${converted} of ${models.length} models converted${archives > 1 ? ` into ${archives} ZIP files` : ''}.${failed.length || warnings.length ? ' See the notes under Convert all.' : ''}`, failed.length ? 'error' : 'success');
+  status(`${converted} of ${models.length} models converted${archives > 1 ? ` into ${archives} ZIP files. If fewer were saved, allow this page to download several files and convert again` : ''}.${failed.length || warnings.length ? ' See the notes under Convert all.' : ''}`, failed.length ? 'error' : 'success');
 });
 $('open-btn').onclick = () => $('picker').click(); $('folder-btn').onclick = () => $('folder-picker').click();
 for (const id of ['picker', 'folder-picker']) $(id).onchange = () => { openFiles($(id).files); $(id).value = ''; };

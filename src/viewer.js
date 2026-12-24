@@ -8,6 +8,12 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 export function eachMaterial(root, fn) {
   const seen = new Set(); root?.traverse(o => { if (o.material) for (const m of [].concat(o.material)) if (m && !seen.has(m)) { seen.add(m); fn(m); } });
 }
+export function copyModel(root) {
+  const copy = clone(root), sources = [];
+  // Clips can address nodes by uuid, which clone() renews.
+  root.traverse(node => sources.push(node)); let at = 0; copy.traverse(node => { node.uuid = sources[at++].uuid; });
+  return copy;
+}
 export function disposeObject(root) {
   const geometry = new Set(), textures = new Set(); root?.traverse(o => { if (o.geometry) geometry.add(o.geometry); });
   eachMaterial(root, m => { for (const v of Object.values(m)) if (v?.isTexture) textures.add(v); m.dispose(); });
@@ -38,7 +44,7 @@ export class Viewer {
     this.renderer.setSize(w, h); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.dirty = true;
   }
   loadObject(object) {
-    const next = clone(object);
+    const next = copyModel(object);
     this.play(null);
     if (this.currentModel) { this.scene.remove(this.currentModel); eachMaterial(this.currentModel, m => m.dispose()); }
     this.currentModel = next;

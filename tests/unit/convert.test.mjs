@@ -6,6 +6,7 @@ import { MeshoptDecoder } from '../meshopt_decoder.module.js';
 import { compactGlb } from '../../src/compact.js';
 import { decompressGlb } from '../../src/decompress.js';
 import { checkMesh } from '../../src/mesh-check.js';
+import { snapshot } from '../../src/snapshot.js';
 import { objZip } from '../../src/obj-zip.js';
 import { unzipSync } from '../../src/vendor/three-mf/chunk-5WIV2BUJ.js';
 import { exportModel, printExtent } from '../../src/export.js';
@@ -115,4 +116,9 @@ test('neighbors in a smaller GLB share one step even where only one of them reac
 test('the print size counts only what is printed', () => {
   const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 100, 0]), 3)).setIndex([0, 1, 2]), hidden = new THREE.Mesh(new THREE.BoxGeometry(50, 50, 50)); hidden.visible = false;
   assert.deepEqual(printExtent(new THREE.Group().add(new THREE.Mesh(geometry), hidden)), [1, 1, 0]);
+});
+
+test('the print size of a part repeated many times is taken copy by copy', () => {
+  const many = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), new THREE.MeshBasicMaterial(), 3); [0, 4, 9].forEach((x, i) => many.setMatrixAt(i, new THREE.Matrix4().makeTranslation(x, i, 0)));
+  assert.deepEqual(printExtent(many), [10, 3, 1]); let parts = 0; assert.deepEqual(snapshot(many, { each: () => parts++ }), []); assert.equal(parts, 3); assert.throws(() => printExtent(new THREE.Group()), /No selected visible geometry/);
 });

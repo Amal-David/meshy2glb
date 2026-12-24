@@ -1,7 +1,7 @@
 // Applies new triangles from the mesh worker to a copy of a Three.js model. Faces only
 // ever point at vertices the model already had, so every attribute carries over.
 import * as THREE from 'three';
-import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { copyModel } from './viewer.js';
 import { snapshot, visibleMeshes } from './snapshot.js';
 import { GEOMETRY_LIMIT } from './export.js';
 
@@ -26,13 +26,6 @@ function withAttributes({ positions, indices, materialIds, sourceIndex, geometry
   const weights = used.flatMap(([name, attribute]) => new Array(attribute.itemSize).fill(WEIGHTS.find(([pattern]) => pattern.test(name))[1])), stride = weights.length, attributes = new Float32Array(sourceIndex.length * stride);
   let offset = 0; for (const [, attribute] of used) { for (let c = 0; c < attribute.itemSize; c++) for (let v = 0; v < sourceIndex.length; v++) attributes[v * stride + offset + c] = attribute.getComponent(sourceIndex[v], c); offset += attribute.itemSize; }
   return { positions: new Float64Array(positions), indices: new Uint32Array(indices), materialIds: new Uint16Array(materialIds), attributes, stride, weights };
-}
-
-function copyModel(root) {
-  const copy = clone(root), sources = [];
-  // Clips can address nodes by uuid, which clone() renews.
-  root.traverse(node => sources.push(node)); let at = 0; copy.traverse(node => { node.uuid = sources[at++].uuid; });
-  return copy;
 }
 
 // A copy turned so that the direction `down` faces the bed. The turn sits on a node of its own,

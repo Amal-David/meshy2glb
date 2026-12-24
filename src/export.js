@@ -71,8 +71,9 @@ async function plain3mf(root, scale, bed) {
 }
 // Size in model units of what the print formats write: visible faces only, without unused vertices.
 export function printExtent(root) {
-  const boxes = snapshot(root, { maxTriangles: Infinity }).map(mesh => bounds(mesh.positions));
-  return [0, 1, 2].map(k => Math.max(...boxes.map(box => box.max[k])) - Math.min(...boxes.map(box => box.min[k])));
+  const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
+  snapshot(root, { maxTriangles: Infinity, each: ({ positions }) => { const { min, max } = bounds(positions); for (let k = 0; k < 3; k++) { low[k] = Math.min(low[k], min[k]); high[k] = Math.max(high[k], max[k]); } } });
+  return high.map((v, k) => v - low[k]);
 }
 // scale: millimeters per unit, or false for the model's own units and axes. Three.js's exporter
 // leaves out instances and turns mirrored parts inside out.

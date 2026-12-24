@@ -228,3 +228,22 @@ test('an OBJ export names a texture it had to leave out',async({page})=>{
  await page.locator('#picker').setInputFiles([file,glbFile('cube.glb',cube())]);await expect(page.locator('#model-info')).toContainText('two.glb');await downloaded(page,'obj-zip');await expect(page.locator('#status-text')).toContainText('left out the normal texture of Paint');
  await page.locator('#batch-format').selectOption('obj-zip');const event=page.waitForEvent('download');await page.locator('#batch-btn').click();await event;await expect(page.locator('#status-text')).toContainText('2 of 2 models converted. See the notes');await expect(page.locator('#batch-failed li')).toHaveText([/^two\.glb: left out the normal texture/]);
 });
+
+test('the preview plays a clip on a part without a name, and on the root of a turned model',async({page})=>{
+ const turned=await page.evaluate(async()=>{
+  const THREE=await import('three'),{Viewer}=await import('/src/viewer.js'),{turnModel,liveClips}=await import('/src/mesh-edit.js');
+  const root=new THREE.Group(),part=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());root.add(part);const spin=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),1),track=name=>new THREE.QuaternionKeyframeTrack(name,[0,1],[...spin,...spin]),model=turnModel(root,[1,0,0]);
+  const viewer=new Viewer({container:document.body.appendChild(document.createElement('div'))});viewer.loadObject(model);viewer.play(liveClips(model,[new THREE.AnimationClip('c',1,[track('.quaternion'),track(part.uuid+'.quaternion')])])[0]);viewer.mixer.update(.5);
+  const outer=viewer.currentModel,inner=outer.children[0],result=[outer.quaternion.angleTo(model.quaternion),inner.quaternion.angleTo(spin),inner.children[0].quaternion.angleTo(spin)];viewer.dispose();return result;
+ });
+ for(const angle of turned)expect(angle).toBeLessThan(1e-3);
+});
+test('a batch whose ZIP cannot be built is split, and no model is lost',async({page})=>{
+ const result=await page.evaluate(async bytes=>{
+  const {convertBatch}=await import('/src/batch.js'),files=['a','b','c'].map(name=>new File([new Uint8Array(bytes)],name+'.glb')),real=Uint8Array,sizes=[];
+  // Refuses any array that would hold more than one of these models, as a browser out of memory does.
+  window.Uint8Array=new Proxy(real,{construct(target,args){if(typeof args[0]==='number'&&args[0]>bytes.length*1.5)throw new RangeError('Array buffer allocation failed');return Reflect.construct(target,args);}});
+  try{const {converted,failed,archives}=await convertBatch(files,files,{format:'glb',onArchive:(data,number)=>sizes.push(number)});return {converted,failed,archives,sizes};}finally{window.Uint8Array=real;}
+ },[...new Uint8Array(cube())]);
+ expect(result).toEqual({converted:3,failed:[],archives:3,sizes:[1,2,3]});
+});

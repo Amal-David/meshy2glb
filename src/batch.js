@@ -11,7 +11,12 @@ export const baseName = name => name.replace(/\.[^.]*$/, '').split(/[\\/]/).pop(
 // height: print height in millimeters for the formats that have one; without it, 1000 mm per unit.
 export async function convertBatch(models, files, { format, height, onArchive, onProgress = () => {}, signal, limit = ARCHIVE_LIMIT, ...options }) {
   const taken = new Set(), failed = [], warnings = []; let entries = [], size = 0, archives = 0, converted = 0;
-  const flush = () => { if (!entries.length) return; onArchive(zip(entries), ++archives); entries = []; size = 0; };
+  // An archive the browser has no memory for is tried again as two halves.
+  const pack = list => {
+    let archive; try { archive = zip(list); } catch (error) { if (list.length > 1) { const half = list.length >> 1; pack(list.slice(0, half)); pack(list.slice(half)); } else failed.push({ name: list[0].name, reason: error.message }); return; }
+    converted += list.length; onArchive(archive, ++archives);
+  };
+  const flush = () => { const list = entries; entries = []; size = 0; if (list.length) pack(list); };
   for (const [index, file] of models.entries()) {
     if (signal?.aborted) throw new Error('Operation cancelled');
     onProgress(index, file.name);
@@ -24,7 +29,7 @@ export async function convertBatch(models, files, { format, height, onArchive, o
       signal?.throwIfAborted();
       if (size + bytes.length > limit) flush();
       let name = `${base}.${fileExtension(format)}`; for (let i = 2; taken.has(name.toLowerCase()); i++) name = `${base} (${i}).${fileExtension(format)}`;
-      taken.add(name.toLowerCase()); entries.push({ name, bytes }); size += bytes.length; converted++;
+      taken.add(name.toLowerCase()); entries.push({ name, bytes }); size += bytes.length;
     } catch (error) { if (signal?.aborted) throw new Error('Operation cancelled'); failed.push({ name: file.name, reason: error.message }); }
     finally { if (asset) { asset.resources.dispose(); disposeObject(asset.object); } }
   }
