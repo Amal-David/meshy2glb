@@ -26,10 +26,11 @@ export function attribute(attr, i, size) {
     const value = attr[methods[c]](i); if (!Number.isFinite(value)) throw new Error('Non-finite vertex attribute'); return value;
   });
 }
+// each: called with every part in place of returning them all, for models that repeat a part many times.
 // maxTriangles bounds memory; limitMessage lets a caller explain its own budget.
-export function snapshot(root, { selected, maxTriangles = 250000, withAttributes = false, limitMessage } = {}) {
+export function snapshot(root, { selected, maxTriangles = 250000, withAttributes = false, limitMessage, each } = {}) {
   root.updateWorldMatrix?.(true, true);
-  const output = [], wanted = selected && new Set(selected); let total = 0;
+  const output = [], emit = each ?? (part => output.push(part)), wanted = selected && new Set(selected); let total = 0;
   for (const { node, id } of visibleMeshes(root)) {
     if (wanted && !wanted.has(id)) continue;
     const geo = node.geometry, pos = geo.attributes.position, ix = geo.index, multi = Array.isArray(node.material), materials = multi ? node.material : [node.material];
@@ -75,9 +76,9 @@ export function snapshot(root, { selected, maxTriangles = 250000, withAttributes
         if (flip) indices.push(a, c, b); else indices.push(a, b, c);
         materialIds.push(materialIndex);
       }
-      if (indices.length) output.push({ id: `${id}:${instance}`, name: node.name || 'Mesh', positions, indices, materialIds, ...(withAttributes ? { node, materials, geometry: geo, sourceIndex, hidden, instance, instanceColor: node.instanceColor } : {}) });
+      if (indices.length) emit({ id: `${id}:${instance}`, name: node.name || 'Mesh', positions, indices, materialIds, ...(withAttributes ? { node, materials, geometry: geo, sourceIndex, hidden, instance, instanceColor: node.instanceColor } : {}) });
     }
   }
-  if (!output.length) throw new Error('No selected visible geometry');
+  if (!total) throw new Error('No selected visible geometry');
   return output;
 }

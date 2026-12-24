@@ -135,6 +135,7 @@ export function splitByColor(result, depth, welded = weld(result)) {
   return bodies;
 }
 
+export function checkScale(scale) { if (!Number.isFinite(scale) || scale <= 0 || scale > 1e6) throw new Error('Choose a valid millimeters-per-model-unit scale'); }
 export function stlBytes(vertices, triangles) {
   const count = triangles.length / 3, bytes = new Uint8Array(84 + count * 50), view = new DataView(bytes.buffer);
   view.setUint32(80, count, true);
@@ -147,23 +148,6 @@ export function stlBytes(vertices, triangles) {
   }
   return bytes;
 }
-// Rewrites a binary STL (model units, Y up) in millimetres, Z up and on the bed.
-export function printStl(data, scale, bed) {
-  if (!Number.isFinite(scale) || scale <= 0 || scale > 1e6) throw new Error('Choose a valid millimeters-per-model-unit scale');
-  const source = data instanceof ArrayBuffer ? new Uint8Array(data) : new Uint8Array(data.buffer, data.byteOffset, data.byteLength);
-  const bytes = source.slice(), view = new DataView(bytes.buffer), count = bytes.length >= 84 ? view.getUint32(80, true) : -1;
-  if (count < 0 || bytes.length !== 84 + count * 50) throw new Error('Print-ready STL needs a binary STL');
-  const corners = new Float32Array(count * 9);
-  for (let t = 0; t < count; t++) for (let k = 0; k < 9; k++) corners[t * 9 + k] = view.getFloat32(84 + t * 50 + 12 + k * 4, true);
-  const place = placement(bounds(corners), scale, bed), out = [0, 0, 0];
-  for (let t = 0, at = 84; t < count; t++, at += 50) {
-    const nx = view.getFloat32(at, true), ny = view.getFloat32(at + 4, true), nz = view.getFloat32(at + 8, true);
-    view.setFloat32(at, nx, true); view.setFloat32(at + 4, -nz, true); view.setFloat32(at + 8, ny, true);
-    for (let i = 0; i < 3; i++) { place(corners[t * 9 + i * 3], corners[t * 9 + i * 3 + 1], corners[t * 9 + i * 3 + 2], out, 0); for (let k = 0; k < 3; k++) view.setFloat32(at + 12 + i * 12 + k * 4, out[k], true); }
-  }
-  return bytes;
-}
-
 let crcTable;
 function crc32(bytes) {
   if (!crcTable) { crcTable = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; crcTable[n] = c; } }
@@ -174,7 +158,7 @@ function crc32(bytes) {
 export function zip(files) {
   const encoder = new TextEncoder(), entries = files.map(file => ({ name: encoder.encode(file.name), bytes: file.bytes, crc: crc32(file.bytes) }));
   const size = entries.reduce((sum, e) => sum + 30 + e.name.length + e.bytes.length + 46 + e.name.length, 22);
-  if (size > 0xffffffff || entries.length > 0xffff) throw new Error('The archive is too large; export fewer colors or a smaller model');
+  if (size > 0xffffffff || entries.length > 0xffff) throw new Error('The archive is too large; export less at once, or a smaller model');
   const out = new Uint8Array(size), view = new DataView(out.buffer); let at = 0;
   const header = (signature, e, central) => {
     view.setUint32(at, signature, true); at += 4;

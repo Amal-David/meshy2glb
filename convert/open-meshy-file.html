@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How to open a .meshy file | meshy2glb</title>
+<meta name="description" content="A .meshy file is an encrypted 3D model from Meshy. Open it in your browser without uploading it, then save it as GLB, STL, OBJ or 3MF.">
+<meta name="theme-color" content="#111524">
+<link rel="canonical" href="https://amal-david.github.io/meshy2glb/convert/open-meshy-file.html">
+<meta property="og:title" content="How to open a .meshy file"><meta property="og:description" content="A .meshy file is an encrypted 3D model from Meshy. Open it in your browser without uploading it, then save it as GLB, STL, OBJ or 3MF."><meta property="og:type" content="website"><meta property="og:url" content="https://amal-david.github.io/meshy2glb/convert/open-meshy-file.html"><meta property="og:image" content="https://amal-david.github.io/meshy2glb/docs/images/viewer.png">
+<link rel="stylesheet" href="../src/style.css"><link rel="stylesheet" href="../src/article.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"How to open a .meshy file","description":"A .meshy file is an encrypted 3D model from Meshy. Open it in your browser without uploading it, then save it as GLB, STL, OBJ or 3MF.","url":"https://amal-david.github.io/meshy2glb/convert/open-meshy-file.html","isPartOf":{"@type":"WebApplication","name":"meshy2glb","url":"https://amal-david.github.io/meshy2glb/","applicationCategory":"MultimediaApplication","operatingSystem":"Any","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}}</script>
+</head>
+<body class="article">
+<header><a class="brand" href="../">meshy<span>2glb</span></a><nav aria-label="Main"><a href="../">Open the app</a><a href="https://github.com/Amal-David/meshy2glb">GitHub</a></nav></header>
+<main>
+<h1>How to open a .meshy file</h1>
+<p>A <code>.meshy</code> file is a 3D model that Meshy’s website sends to its own viewer. It is a normal GLB inside, but the first 8 KB are encrypted and the geometry is compressed, so Blender and slicers cannot read it. This page’s app decodes it in your browser.</p>
+<p><a class="action" href="../#format=glb">Open a .meshy file</a></p>
+<p class="small">Free, with no account. Your model stays on your device.</p>
+<h2>Steps</h2>
+<ol>
+<li>Open the app and drop the <code>.meshy</code> file onto the page.</li>
+<li>Turn the model with the mouse to check that it is the right one.</li>
+<li>Under <b>Export</b>, choose a format and click <b>Export</b>. GLB keeps the most: textures, materials and animation.</li>
+</ol>
+<h2>Questions</h2>
+<h3>Is .meshy the same as .mesh?</h3>
+<p>No. <code>.mesh</code> files come from other programs, such as Ogre, and this app does not open them.</p>
+<h3>The app says “Unsupported .meshy version”</h3>
+<p>Only version 1 of the format is supported. Meshy can change it at any time; please <a href="https://github.com/Amal-David/meshy2glb/issues">open an issue</a>.</p>
+<h3>Can I still use Meshy’s own download?</h3>
+<p>Yes. If Meshy offers you a GLB, STL or 3MF download for your model, use that. This helps when all you have is the <code>.meshy</code> file.</p>
+<h2>More</h2>
+<ul>
+<li><a href="meshy-to-glb.html">.meshy to GLB</a></li>
+<li><a href="meshy-to-stl.html">.meshy to STL</a></li>
+<li><a href="glb-to-color-3mf.html">GLB to color 3MF</a></li>
+<li><a href="repair-ai-model-for-3d-printing.html">Repair an AI model for printing</a></li>
+<li><a href="https://github.com/Amal-David/meshy2glb/blob/main/docs/GUIDE.md">User guide</a></li>
+</ul>
+</main>
+<footer><p>meshy2glb is free and open source, and is not affiliated with Meshy AI. Only convert models you own or have permission to use.</p></footer>
+</body></html>

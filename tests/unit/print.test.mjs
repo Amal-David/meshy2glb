@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PRINTERS, printerById, colorLimit, colorAdvice, printSize, fitsBed, fitScale, bounds, placement, placed, weld, splitByColor, stlBytes, printStl, zip } from '../../src/print.js';
+import { PRINTERS, printerById, colorLimit, colorAdvice, printSize, fitsBed, fitScale, bounds, placement, placed, weld, splitByColor, stlBytes, zip } from '../../src/print.js';
 import { painted3mf, colorBodies, coloredStlZip } from '../../src/paint-adapter.js';
 import { readDocument, createDocument, writeDocument, identity } from '../../src/vendor/three-mf/index.js';
 import { write3mf } from '../../src/print-3mf.js';
@@ -104,17 +104,6 @@ test('STL per color is a readable ZIP of aligned binary STLs', () => {
   assert.equal(colorBodies(cube(), 100, { depthMm: 1 })[0].color, '#ff0000');
   assert.throws(() => colorBodies(cube(), 100, { depthMm: -1 }), /color depth/);
   assert.deepEqual(Object.keys(unzipSync(zip([{ name: 'ü.txt', bytes: new Uint8Array([1, 2, 3]) }]))), ['ü.txt']);
-});
-
-test('print-ready STL is rescaled, turned Z up and rested on the bed', () => {
-  const body = splitByColor(cube(), 0.1)[0], source = stlBytes(body.vertices, body.triangles), out = printStl(source.buffer, 20, [100, 100, 100]);
-  const view = new DataView(out.buffer), points = [];
-  for (let t = 0; t < 12; t++) for (let k = 0; k < 9; k++) points.push(view.getFloat32(84 + t * 50 + 12 + k * 4, true));
-  const box = bounds(points);
-  assert.deepEqual(box.min, [40, 40, 0]); assert.deepEqual(box.max, [60, 60, 20]);
-  // Triangle 8 faces the model's +Y (up); in print space that is +Z.
-  assert.deepEqual([0, 4, 8].map(k => Math.round(view.getFloat32(84 + 8 * 50 + k, true)) + 0), [0, 0, 1]);
-  assert.throws(() => printStl(new TextEncoder().encode('solid ascii').buffer, 10), /binary STL/);
 });
 
 test('bodies from a traced, checkered sphere stay closed where patches touch at a point', () => {

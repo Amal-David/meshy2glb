@@ -19,22 +19,34 @@ function boxTree(corners, box) {
   return { order, leaves, low, high };
 }
 
+// What rests on the bed, and which faces need support: those tilted more than 45° past vertical.
+export const bedLevel = (low, scale) => low + 0.2 / scale;
+export const needsSupport = (rise, top, bed) => rise < -Math.SQRT1_2 - 1e-6 && top > bed;
+
+// Nine coordinates, the unit normal and the area of every triangle.
+export function triangleFaces(meshes) {
+  const corners = new Float64Array(meshes.reduce((sum, mesh) => sum + mesh.indices.length, 0) * 3); let write = 0;
+  for (const { positions: p, indices } of meshes) for (const i of indices) { corners[write++] = p[i * 3]; corners[write++] = p[i * 3 + 1]; corners[write++] = p[i * 3 + 2]; }
+  const count = corners.length / 9, normals = new Float64Array(count * 3), areas = new Float64Array(count);
+  for (let t = 0; t < count; t++) {
+    const o = t * 9, ux = corners[o + 3] - corners[o], uy = corners[o + 4] - corners[o + 1], uz = corners[o + 5] - corners[o + 2], vx = corners[o + 6] - corners[o], vy = corners[o + 7] - corners[o + 1], vz = corners[o + 8] - corners[o + 2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, length = Math.hypot(x, y, z); if (!length) continue;
+    normals[t * 3] = x / length; normals[t * 3 + 1] = y / length; normals[t * 3 + 2] = z / length; areas[t] = length / 2;
+  }
+  return { corners, normals, areas, count };
+}
+export const squareCm = value => `${value < 0.1 ? 'under 0.1' : value.toFixed(1)} cm²`;
+
 // meshes: [{ positions, indices }] in world space, closed and facing outward. scale:
 // millimeters per unit. minWall: millimeters. Faces tilted more than 45° past vertical
 // need support unless they rest on the bed. Areas are in cm² at the print size.
 export function checkPrint(meshes, { scale, minWall }) {
   if (!(scale > 0) || !(minWall > 0)) throw new Error('Choose a print size and a wall thickness above zero');
-  const corners = new Float64Array(meshes.reduce((sum, mesh) => sum + mesh.indices.length, 0) * 3); let write = 0;
-  for (const { positions: p, indices } of meshes) for (const i of indices) { corners[write++] = p[i * 3]; corners[write++] = p[i * 3 + 1]; corners[write++] = p[i * 3 + 2]; }
-  const count = corners.length / 9, box = bounds(corners), normals = new Float64Array(count * 3), bed = box.min[1] + 0.2 / scale, reach = minWall / scale;
+  const { corners, normals, areas, count } = triangleFaces(meshes), box = bounds(corners), bed = bedLevel(box.min[1], scale), reach = minWall / scale;
   const found = { area: 0, overhangArea: 0, thinArea: 0 }, overhang = [], thin = [], unit = scale * scale / 100;
-  const areas = new Float64Array(count);
-  for (let t = 0; t < count; t++) {
-    const o = t * 9, ux = corners[o + 3] - corners[o], uy = corners[o + 4] - corners[o + 1], uz = corners[o + 5] - corners[o + 2], vx = corners[o + 6] - corners[o], vy = corners[o + 7] - corners[o + 1], vz = corners[o + 8] - corners[o + 2];
-    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, length = Math.hypot(x, y, z); if (!length) continue;
-    normals[t * 3] = x / length; normals[t * 3 + 1] = y / length; normals[t * 3 + 2] = z / length;
-    areas[t] = length / 2 * unit; found.area += areas[t];
-    if (y / length < -Math.SQRT1_2 - 1e-6 && Math.max(corners[o + 1], corners[o + 4], corners[o + 7]) > bed) { found.overhangArea += areas[t]; if (overhang.length < DRAW_LIMIT) overhang.push(t); }
+  for (let t = 0, o = 0; t < count; t++, o += 9) {
+    areas[t] *= unit; found.area += areas[t];
+    if (areas[t] && needsSupport(normals[t * 3 + 1], Math.max(corners[o + 1], corners[o + 4], corners[o + 7]), bed)) { found.overhangArea += areas[t]; if (overhang.length < DRAW_LIMIT) overhang.push(t); }
   }
   const { order, leaves, low, high } = boxTree(corners, box), stack = new Int32Array(64);
   // Is there an opposite wall within reach, straight in from point o on face t?
@@ -79,7 +91,7 @@ export function checkPrint(meshes, { scale, minWall }) {
 }
 
 export function describePrint({ size, area, overhangArea, thinArea, minWall }) {
-  const at = `At ${size.map(v => v.toFixed(v < 10 ? 1 : 0)).join(' × ')} mm`, amount = value => `${value < 0.1 ? 'under 0.1' : value.toFixed(1)} cm² (${value / area < 0.01 ? 'under 1' : Math.round(value / area * 100)}% of the surface)`;
+  const at = `At ${size.map(v => v.toFixed(v < 10 ? 1 : 0)).join(' × ')} mm`, amount = value => `${squareCm(value)} (${value / area < 0.01 ? 'under 1' : Math.round(value / area * 100)}% of the surface)`;
   const found = [overhangArea && `${amount(overhangArea)} overhangs by more than 45° and may need support`, thinArea && `${amount(thinArea)} belongs to walls thinner than ${minWall} mm`].filter(Boolean);
   return `${at}: ${found.length ? found.join('; ') : `no overhangs past 45° and no walls thinner than ${minWall} mm`}.`;
 }

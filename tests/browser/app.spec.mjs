@@ -3,7 +3,10 @@ import { readFile } from 'node:fs/promises'; import { resolve } from 'node:path'
 import validator from 'gltf-validator';
 import { geometryGlb, parseGlb, writeGlb } from '../../src/glb.js';
 import { quantizedGlb } from '../quantized-fixture.mjs';
-const origin='http://127.0.0.1:8765';
+import { KTX2, dracoGlb, texturedQuad } from '../compressed-fixtures.mjs';
+import { unzipSync } from '../../src/vendor/three-mf/chunk-5WIV2BUJ.js';
+import { readDocument } from '../../src/vendor/three-mf/index.js';
+const origin=`http://127.0.0.1:${process.env.TEST_PORT??8765}`;
 const simple=()=>geometryGlb([{positions:[0,0,0,1,0,0,0,1,0],indices:[0,1,2]}]);
 function animated(){
  const {json,bin}=parseGlb(simple()),data=new Uint8Array(bin.length+32);data.set(bin);new Float32Array(data.buffer,bin.length,8).set([0,1,5,0,0,6,0,0]);
@@ -144,4 +147,103 @@ test('reduction keeps textures, materials, mirrored nodes and clips',async({page
  expect(primitives.every(p=>p.attributes.TEXCOORD_0!==undefined)).toBe(true);expect(json.materials).toHaveLength(2);expect(json.images).toHaveLength(1);expect(json.animations).toHaveLength(1);
  expect(json.accessors[primitives[0].attributes.POSITION].count).toBeLessThan(2000);
  await page.locator('#undo-btn').click();await expect(page.locator('#model-info')).toContainText('6,016 triangles');
+});
+
+const cube=(size=1)=>geometryGlb([{positions:[0,0,0,1,0,0,1,1,0,0,1,0,0,0,1,1,0,1,1,1,1,0,1,1].map(v=>v*size),indices:[0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7]}]);
+const glbFile=(name,data)=>({name,mimeType:'model/gltf-binary',buffer:Buffer.from(data)});
+// The four quarters of the first texture, as the app's own loader hands it to every export.
+const quarters=(page,bytes,name='t.glb',extra=[])=>page.evaluate(async([data,name,extra])=>{
+ const {loadModel}=await import('/src/model-loader.js'),files=extra.map(([n,d])=>new File([new Uint8Array(d)],n)),{object}=await loadModel({buffer:new Uint8Array(data).buffer,name,files});let map;object.traverse(o=>{map??=o.material?.map;});
+ const c=document.createElement('canvas');c.width=map.image.width;c.height=map.image.height;const x=c.getContext('2d');x.drawImage(map.image,0,0);
+ return {flipY:map.flipY,colorSpace:map.colorSpace,width:c.width,colors:[[.25,.25],[.75,.25],[.25,.75],[.75,.75]].map(([u,v])=>{const [r,g,b]=x.getImageData(c.width*u,c.height*v,1,1).data;return r>g&&r>b?'red':g>b?'green':'blue';})};
+},[[...new Uint8Array(bytes)],name,extra.map(([n,d])=>[n,[...d]])]);
+
+test('several models convert to one ZIP; a broken one is named and does not stop the rest',async({page})=>{
+ await page.locator('#picker').setInputFiles([glbFile('one.glb',cube()),glbFile('broken.glb','bad'),{name:'one.obj',mimeType:'text/plain',buffer:Buffer.from('v 0 0 0\nv 1 0 0\nv 0 2 0\nf 1 2 3\n')}]);
+ await expect(page.locator('#model-info')).toContainText('one.glb');await expect(page.locator('#batch-summary')).toContainText('3 models');
+ await page.locator('#batch-format').selectOption('stl');await page.locator('#batch-height').fill('50');
+ const event=page.waitForEvent('download');await page.locator('#batch-btn').click();const files=unzipSync(new Uint8Array(await readFile(await(await event).path())));
+ expect(Object.keys(files)).toEqual(['one.stl','one (2).stl']);await expect(page.locator('#status-text')).toContainText('2 of 3 models converted');await expect(page.locator('#batch-failed li')).toHaveText([/^broken\.glb: /]);
+ for(const [bytes,count] of [[files['one.stl'],12],[files['one (2).stl'],1]]){const view=new DataView(bytes.buffer,bytes.byteOffset);expect(view.getUint32(80,true)).toBe(count);let top=0;for(let t=0;t<count;t++)for(let k=0;k<3;k++)top=Math.max(top,view.getFloat32(84+t*50+12+k*12+8,true));expect(top).toBeCloseTo(50,3);}
+ await page.locator('#picker').setInputFiles(glbFile('single.glb',cube()));await expect(page.locator('#batch')).toBeHidden();
+});
+test('a Draco GLB opens and exports as a plain one',async({page})=>{
+ await page.locator('#picker').setInputFiles(glbFile('packed.glb',await dracoGlb(cube())));await expect(page.locator('#model-info')).toContainText('12 triangles');await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece');
+ const glb=await downloaded(page,'glb');expect(parseGlb(glb.bytes).json.extensionsUsed??[]).not.toContain('KHR_draco_mesh_compression');expect((await validator.validateBytes(new Uint8Array(glb.bytes))).issues.numErrors).toBe(0);
+});
+for(const kind of ['etc1s','uastc'])test(`a KTX2 texture (${kind}) opens the right way up and exports as a PNG`,async({page})=>{
+ const source=texturedQuad(Buffer.from(KTX2[kind],'base64'),'image/ktx2',true),expected={flipY:false,colorSpace:'srgb',width:16,colors:['red','red','blue','green']};expect(await quarters(page,source)).toEqual(expected);
+ await page.locator('#picker').setInputFiles(glbFile('ktx.glb',source));await expect(page.locator('#model-info')).toContainText('2 triangles');
+ const glb=await downloaded(page,'glb'),{json}=parseGlb(glb.bytes);expect(json.extensionsUsed??[]).not.toContain('KHR_texture_basisu');expect(json.images[0].mimeType).toBe('image/png');expect(await quarters(page,glb.bytes)).toEqual(expected);
+ // OBJ counts texture rows from the bottom, so the reloaded image is flipped on use instead.
+ const files=unzipSync(new Uint8Array((await downloaded(page,'obj-zip')).bytes)),{'ktx.obj':obj,...rest}=files;expect(new TextDecoder().decode(obj)).toContain('vt 0 0');expect(await quarters(page,obj,'ktx.obj',Object.entries(rest))).toEqual({...expected,flipY:true});
+});
+test('a smaller GLB shrinks a large texture, keeps it upright, opens again and passes validation',async({page})=>{
+ const png=Buffer.from(await page.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=1024;const x=c.getContext('2d');for(let i=0;i<256;i++)for(let j=0;j<256;j++){const v=(i*7+j*13)%60;x.fillStyle=j<128?`rgb(200,${v},${v})`:i<128?`rgb(${v},${v},200)`:`rgb(${v},200,${v})`;x.fillRect(i*4,j*4,4,4);}return c.toDataURL('image/png').split(',')[1];}),'base64');
+ await page.locator('#picker').setInputFiles(glbFile('big.glb',texturedQuad(png,'image/png')));await expect(page.locator('#model-info')).toContainText('big.glb');await page.locator('#format-select').selectOption('glb-small');await page.locator('#max-texture').selectOption('512');
+ const file=await downloaded(page,'glb-small'),{json}=parseGlb(file.bytes);expect(file.name).toBe('big-small.glb');expect(json.images[0].mimeType).toBe('image/jpeg');expect((await validator.validateBytes(new Uint8Array(file.bytes))).issues.numErrors).toBe(0);
+ expect(await quarters(page,file.bytes)).toEqual({flipY:false,colorSpace:'srgb',width:512,colors:['red','red','blue','green']});
+ await page.locator('#picker').setInputFiles(glbFile('cube.glb',cube()));await expect(page.locator('#model-info')).toContainText('cube.glb');await page.locator('#format-select').selectOption('glb-small');const packed=await downloaded(page,'glb-small');expect(parseGlb(packed.bytes).json.extensionsRequired).toEqual(['EXT_meshopt_compression']);
+ await page.locator('#picker').setInputFiles(glbFile('again.glb',packed.bytes));await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece');await expect(page.locator('#model-info')).toContainText('again.glb · GLB · 12 triangles');
+ await page.locator('#format-select').selectOption('glb-small');await page.locator('#pack-geometry').uncheck();expect(parseGlb((await downloaded(page,'glb-small')).bytes).json.extensionsRequired).toBeUndefined();
+});
+test('a search page link chooses the export format for the model opened next',async({page})=>{
+ await page.goto(`${origin}/convert/meshy-to-stl.html`);await page.locator('.action').click();await expect(page.locator('#viewport canvas')).toBeVisible({timeout:30000});await page.locator('#picker').setInputFiles(glbFile('cube.glb',cube()));await expect(page.locator('#model-info')).toContainText('cube.glb');await expect(page.locator('#format-select')).toHaveValue('stl');await expect(page.locator('#batch-format')).toHaveValue('stl');
+});
+test('a tetrahedron on its edge can be laid on a face, turned back and given a flat base, then saved as 3MF',async({page})=>{
+ const c=[[1,1,1],[1,-1,-1],[-1,1,-1],[-1,-1,1]],tetra=geometryGlb([{positions:c.flat().map(v=>v+2),indices:[0,1,2,0,3,1,0,2,3,1,3,2]}]);
+ await page.locator('#picker').setInputFiles(glbFile('tetra.glb',tetra));await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece');await page.locator('#format-select').selectOption('3mf-plain');await page.locator('#print-height').fill('40');
+ const height=async()=>{const doc=readDocument(new Uint8Array((await downloaded(page,'3mf-plain')).bytes),'t.3mf'),v=doc.objects[0].parts[0].mesh.vertices.filter((_,i)=>i%3===2);return {low:Math.min(...v),high:Math.max(...v),resting:v.filter(z=>z<1e-3).length};};
+ expect(await height()).toEqual({low:0,high:40,resting:2});
+ await page.locator('#orient-btn').click();await expect(page.locator('#status-text')).toContainText('Turned. Overhang');await expect(page.locator('#mesh-check')).toContainText('closed');expect((await height()).resting).toBe(3);
+ await page.locator('#undo-btn').click();await expect(page.locator('#status-text')).toContainText('Back to the model');await expect(page.locator('#mesh-check')).toContainText('closed');await page.locator('#lay-btn').click();await expect(page.locator('#lay-btn')).toHaveAttribute('aria-pressed','true');
+ const box=await page.locator('#viewport canvas').boundingBox();await page.mouse.click(box.x+box.width/2,box.y+box.height/2);await expect(page.locator('#status-text')).toContainText('picked face is on the bed');expect((await height()).resting).toBe(3);await expect(page.locator('#lay-btn')).toHaveAttribute('aria-pressed','false');
+ await page.locator('#undo-btn').click();await expect(page.locator('#mesh-check')).toContainText('closed');await page.locator('#base-height').fill('5');await page.locator('#base-btn').click();await expect(page.locator('#status-text')).toContainText('Flat base cut');await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece');
+ const cut=await height();expect(cut.high).toBeCloseTo(35,2);// The edge's two ends, pushed up to the cut, and its four corners.
+ expect(cut.resting).toBe(6);
+});
+
+test('smaller GLB leaves a cutout texture alone, because a canvas would lose the color around it',async({page})=>{
+ const png=Buffer.from(await page.evaluate(()=>{const c=document.createElement('canvas');c.width=c.height=64;const x=c.getContext('2d');x.fillStyle='red';x.fillRect(8,8,40,40);return c.toDataURL('image/png').split(',')[1];}),'base64');
+ await page.locator('#picker').setInputFiles(glbFile('leaf.glb',texturedQuad(png,'image/png')));await expect(page.locator('#model-info')).toContainText('leaf.glb');await page.locator('#format-select').selectOption('glb-small');
+ const {json,bin}=parseGlb((await downloaded(page,'glb-small')).bytes),{byteOffset=0,byteLength}=json.bufferViews[json.images[0].bufferView];expect(json.images[0].mimeType).toBe('image/png');expect(Buffer.from(bin.subarray(byteOffset,byteOffset+byteLength)).equals(png)).toBe(true);
+});
+test('the batch goes away when another model opens, and undo keeps the chosen format',async({page,context})=>{
+ await page.locator('#picker').setInputFiles([glbFile('one.glb',cube()),glbFile('two.glb',cube(2))]);await expect(page.locator('#batch')).toBeVisible();
+ await context.route('https://models.example.org/other.glb',r=>r.fulfill({body:Buffer.from(cube()),contentType:'model/gltf-binary',headers:{'access-control-allow-origin':'*'}}));await page.locator('#model-url').fill('https://models.example.org/other.glb');await page.locator('#url-btn').click();await expect(page.locator('#model-info')).toContainText('other.glb');await expect(page.locator('#batch')).toBeHidden();
+ await expect(page.locator('#mesh-check')).toContainText('closed');await page.locator('#format-select').selectOption('stl');await page.locator('#base-btn').click();await expect(page.locator('#status-text')).toContainText('Flat base cut');await page.locator('#undo-btn').click();await expect(page.locator('#status-text')).toContainText('Back to the model');await expect(page.locator('#format-select')).toHaveValue('stl');
+});
+
+test('a flat base that would open a gap between parts, or was cut for another print size, is refused',async({page})=>{
+ // Two halves of a box that meet at x = 1. The second is stored far below and moved up by its node.
+ const half=(x,open,lift)=>{const p=[];for(const v of [0,1,2,3,4,5,6,7])p.push(x+(v&1),(v>>1&1)*3-lift,v>>2&1);const quads=[[0,4,6,2],[1,3,7,5],[0,1,5,4],[2,6,7,3],[0,2,3,1],[4,5,7,6]].filter((_,i)=>i!==open);return {positions:p,indices:quads.flatMap(([a,b,c,d])=>[a,b,c,a,c,d])};};
+ const {json,bin}=parseGlb(geometryGlb([half(0,1,0),half(1,0,1e4)]));json.nodes.find(node=>node.mesh===1).translation=[0,1e4,0];await page.locator('#picker').setInputFiles(glbFile('halves.glb',writeGlb(json,bin)));await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece');
+ await page.locator('#format-select').selectOption('stl');await page.locator('#print-height').fill('30');await page.locator('#base-height').fill('3.3');await page.locator('#base-btn').click();await expect(page.locator('#status-text')).toContainText('gaps where parts');await expect(page.locator('#undo-btn')).toBeHidden();
+ await page.locator('#picker').setInputFiles(glbFile('cube.glb',cube()));await expect(page.locator('#model-info')).toContainText('cube.glb');await expect(page.locator('#mesh-check')).toContainText('closed');await page.locator('#format-select').selectOption('stl');
+ await page.evaluate(()=>{document.getElementById('base-btn').click();const scale=document.getElementById('print-scale');scale.value='500';scale.oninput();});await expect(page.locator('#status-text')).toContainText('print size changed');await expect(page.locator('#undo-btn')).toBeHidden();
+});
+
+test('an OBJ export names a texture it had to leave out',async({page})=>{
+ const {json,bin}=parseGlb(texturedQuad(Buffer.from(KTX2.etc1s,'base64'),'image/ktx2',true));json.materials[0].normalTexture={index:0,extensions:{KHR_texture_transform:{scale:[2,2]}}};json.extensionsUsed.push('KHR_texture_transform');const file=glbFile('two.glb',writeGlb(json,bin));
+ await page.locator('#picker').setInputFiles([file,glbFile('cube.glb',cube())]);await expect(page.locator('#model-info')).toContainText('two.glb');await downloaded(page,'obj-zip');await expect(page.locator('#status-text')).toContainText('left out the normal texture of Paint');
+ await page.locator('#batch-format').selectOption('obj-zip');const event=page.waitForEvent('download');await page.locator('#batch-btn').click();await event;await expect(page.locator('#status-text')).toContainText('2 of 2 models converted. See the notes');await expect(page.locator('#batch-failed li')).toHaveText([/^two\.glb: left out the normal texture/]);
+});
+
+test('the preview plays a clip on a part without a name, and on the root of a turned model',async({page})=>{
+ const turned=await page.evaluate(async()=>{
+  const THREE=await import('three'),{Viewer}=await import('/src/viewer.js'),{turnModel,liveClips}=await import('/src/mesh-edit.js');
+  const root=new THREE.Group(),part=new THREE.Mesh(new THREE.BoxGeometry(),new THREE.MeshStandardMaterial());root.add(part);const spin=new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0),1),track=name=>new THREE.QuaternionKeyframeTrack(name,[0,1],[...spin,...spin]),model=turnModel(root,[1,0,0]);
+  const viewer=new Viewer({container:document.body.appendChild(document.createElement('div'))});viewer.loadObject(model);viewer.play(liveClips(model,[new THREE.AnimationClip('c',1,[track('.quaternion'),track(part.uuid+'.quaternion')])])[0]);viewer.mixer.update(.5);
+  const outer=viewer.currentModel,inner=outer.children[0],result=[outer.quaternion.angleTo(model.quaternion),inner.quaternion.angleTo(spin),inner.children[0].quaternion.angleTo(spin)];viewer.dispose();return result;
+ });
+ for(const angle of turned)expect(angle).toBeLessThan(1e-3);
+});
+test('a batch whose ZIP cannot be built is split, and no model is lost',async({page})=>{
+ const result=await page.evaluate(async bytes=>{
+  const {convertBatch}=await import('/src/batch.js'),files=['a','b','c'].map(name=>new File([new Uint8Array(bytes)],name+'.glb')),real=Uint8Array,sizes=[];
+  // Refuses any array that would hold more than one of these models, as a browser out of memory does.
+  window.Uint8Array=new Proxy(real,{construct(target,args){if(typeof args[0]==='number'&&args[0]>bytes.length*1.5)throw new RangeError('Array buffer allocation failed');return Reflect.construct(target,args);}});
+  try{const {converted,failed,archives}=await convertBatch(files,files,{format:'glb',onArchive:(data,number)=>sizes.push(number)});return {converted,failed,archives,sizes};}finally{window.Uint8Array=real;}
+ },[...new Uint8Array(cube())]);
+ expect(result).toEqual({converted:3,failed:[],archives:3,sizes:[1,2,3]});
 });

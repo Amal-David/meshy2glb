@@ -4,7 +4,7 @@
 [![Live site](https://github.com/Amal-David/meshy2glb/actions/workflows/pages-smoke.yml/badge.svg)](https://github.com/Amal-David/meshy2glb/actions/workflows/pages-smoke.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A browser app that opens `.meshy` files and other 3D models, lets you inspect, repair and simplify them, and exports them as GLB, glTF, OBJ, STL, PLY, USDZ or a painted 3MF for 3D printing.
+A browser app that opens `.meshy` files and other 3D models, lets you inspect, repair and simplify them, and exports them as GLB, glTF, OBJ, STL, PLY, USDZ or 3MF, one at a time or many at once.
 
 **[Open the app → amal-david.github.io/meshy2glb](https://amal-david.github.io/meshy2glb/)**
 
@@ -14,10 +14,11 @@ Conversion runs in your browser. Models are not uploaded anywhere, and there is 
 
 ## What it does
 
-- **Opens** `.meshy`, GLB, glTF, OBJ, STL, PLY, DAE, 3MF and FBX, from files, a folder or an HTTPS link, up to 256 MiB.
-- **Exports** GLB, glTF, OBJ, STL, PLY and USDZ. The app shows what each format keeps before you export.
+- **Opens** `.meshy`, GLB, glTF, OBJ, STL, PLY, DAE, 3MF and FBX, from files, a folder or an HTTPS link, up to 256 MiB. GLBs compressed with meshopt, Draco or KTX2 open too.
+- **Exports** GLB, a smaller GLB for the web, glTF, OBJ with or without textures, STL, 3MF, PLY and USDZ. The app shows what each format keeps before you export.
+- **Converts many models at once** into one ZIP.
 - **Checks and fixes** the mesh: finds holes, bad edges and loose pieces, repairs them, and reduces the triangle count with textures intact.
-- **Prepares prints:** finds overhangs and thin walls, sets the size in millimeters, and checks it against your printer's build volume.
+- **Prepares prints:** turns the model to reduce overhangs, lays a face you pick on the bed, cuts a flat base, finds overhangs and thin walls, sets the size in millimeters, and checks it against your printer's build volume.
 - **Turns textures into paint (experimental):** reduces a textured model to 2–16 filament colors as a painted 3MF, or one body per color.
 
 ## Quick start
@@ -31,11 +32,13 @@ For glTF and OBJ, select the `.bin`, `.mtl` and texture files too, or use **Choo
 
 The **[user guide](docs/GUIDE.md)** covers every format, setting and limit, printer presets and [troubleshooting](docs/GUIDE.md#troubleshooting).
 
+Short guides: [open a .meshy file](https://amal-david.github.io/meshy2glb/convert/open-meshy-file.html) · [.meshy to GLB](https://amal-david.github.io/meshy2glb/convert/meshy-to-glb.html) · [.meshy to STL](https://amal-david.github.io/meshy2glb/convert/meshy-to-stl.html) · [GLB to color 3MF](https://amal-david.github.io/meshy2glb/convert/glb-to-color-3mf.html) · [repair an AI model for printing](https://amal-david.github.io/meshy2glb/convert/repair-ai-model-for-3d-printing.html)
+
 ## Check and fix
 
 ![A damaged lamp with Show problems on: holes outlined in red and a loose ball in cyan](docs/images/check.png)
 
-For a damaged or very large model, work in this order: repair, reduce, then check for printing. Above 1,500,000 triangles, reduce first. **Undo all edits** returns to the model as opened. [More](docs/GUIDE.md#check-and-fix)
+For a damaged or very large model, work in this order: repair, reduce, turn, cut a flat base, then check for printing. Above 1,500,000 triangles, reduce first. **Undo all edits** returns to the model as opened. [More](docs/GUIDE.md#check-and-fix)
 
 ## Texture to paint
 
@@ -51,7 +54,7 @@ Saves the visible geometry from a Three.js viewer on a page you are allowed to e
 
 - Model files are processed in the browser and never uploaded.
 - **Open URL** contacts the host in the link and any host it leads to, without cookies or referrer.
-- The page loads Three.js `0.169.0` from a CDN, so the first visit needs a network connection.
+- The page loads Three.js `0.169.0` from a CDN, so the first visit needs a network connection. Opening a Draco or KTX2 file loads its decoder from there too.
 - No analytics or session recording. The only thing stored in your browser is the printer you picked, in local storage.
 
 Only convert or export models you own or have permission to use.
@@ -70,6 +73,7 @@ npm test                         # unit tests; also builds the extension
 npm run test:legacy              # decoder tests against .meshy files in tests/fixtures/
 npx playwright install chromium
 npm run test:browser             # end-to-end export tests in Chromium
+npm run build:pages              # rewrites convert/ and sitemap.xml from scripts/build-pages.mjs
 npm run benchmark                # paint cleanup benchmark, writes docs/benchmark.json
 ```
 

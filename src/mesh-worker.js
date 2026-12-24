@@ -1,10 +1,15 @@
 import { checkMesh } from './mesh-check.js';
 import { repairMeshes, REPAIR_LIMIT } from './mesh-repair.js';
 import { checkPrint } from './print-check.js';
+import { bestDown, faceDown } from './orient.js';
+import { flattenBase } from './flat-base.js';
 const actions = {
   check: ({ parts }) => checkMesh(parts),
   repair: ({ parts, options }) => repairMeshes(parts, options),
   print: ({ parts, options }) => checkPrint(parts, options),
+  orient: ({ parts, options }) => bestDown(parts, options),
+  lay: ({ parts, options }) => faceDown(parts, options),
+  flatten: ({ parts, options }) => flattenBase(parts, options),
   async reduce({ parts, options }) {
     const { reduceMeshes } = await import('./mesh-reduce.js'), reduced = await reduceMeshes(parts, options.target), whole = parts.map((part, i) => ({ ...part, ...reduced[i] }));
     // Reduction can pinch a closed surface in a few places; close it again. Every hole that

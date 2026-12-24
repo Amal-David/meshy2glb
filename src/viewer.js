@@ -8,6 +8,12 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 export function eachMaterial(root, fn) {
   const seen = new Set(); root?.traverse(o => { if (o.material) for (const m of [].concat(o.material)) if (m && !seen.has(m)) { seen.add(m); fn(m); } });
 }
+export function copyModel(root) {
+  const copy = clone(root), sources = [];
+  // Clips can address nodes by uuid, which clone() renews.
+  root.traverse(node => sources.push(node)); let at = 0; copy.traverse(node => { node.uuid = sources[at++].uuid; });
+  return copy;
+}
 export function disposeObject(root) {
   const geometry = new Set(), textures = new Set(); root?.traverse(o => { if (o.geometry) geometry.add(o.geometry); });
   eachMaterial(root, m => { for (const v of Object.values(m)) if (v?.isTexture) textures.add(v); m.dispose(); });
@@ -38,7 +44,7 @@ export class Viewer {
     this.renderer.setSize(w, h); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); this.dirty = true;
   }
   loadObject(object) {
-    const next = clone(object);
+    const next = copyModel(object);
     this.play(null);
     if (this.currentModel) { this.scene.remove(this.currentModel); eachMaterial(this.currentModel, m => m.dispose()); }
     this.currentModel = next;
@@ -74,6 +80,23 @@ export class Viewer {
       this.scene.add(this.marks);
     }
     this.dirty = true;
+  }
+  // The next click on the model calls onPick({ point, normal }) with the face it hit; null stops waiting.
+  pick(onPick) {
+    this.stopPicking?.(); this.stopPicking = null; const canvas = this.renderer.domElement; canvas.style.cursor = onPick ? 'crosshair' : '';
+    if (!onPick) return;
+    const listeners = new AbortController(), { signal } = listeners; let from = null; this.stopPicking = () => listeners.abort();
+    canvas.addEventListener('pointerdown', event => { from = event.isPrimary && event.button === 0 ? event : null; }, { signal });
+    canvas.addEventListener('pointerup', event => {
+      // A drag turns the view.
+      if (!from || Math.hypot(event.clientX - from.clientX, event.clientY - from.clientY) > 5) return;
+      const area = canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
+      ray.setFromCamera(new THREE.Vector2((event.clientX - area.left) / area.width * 2 - 1, 1 - (event.clientY - area.top) / area.height * 2), this.camera);
+      const hit = ray.intersectObject(this.currentModel).find(({ face }) => face); if (!hit) return;
+      const world = hit.object.matrixWorld.clone(); if (hit.instanceId !== undefined) { const own = new THREE.Matrix4(); hit.object.getMatrixAt(hit.instanceId, own); world.multiply(own); }
+      const normal = hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(world)); if (normal.dot(ray.ray.direction) > 0) normal.negate();
+      this.pick(null); onPick({ point: hit.point.toArray(), normal: normal.toArray() });
+    }, { signal });
   }
   setWireframe(on) { this.wireframe = on; eachMaterial(this.currentModel, m => m.wireframe = on); this.dirty = true; }
   setEnvIntensity(v) { this.envIntensity = v; eachMaterial(this.currentModel, m => m.envMapIntensity = v); this.dirty = true; }
