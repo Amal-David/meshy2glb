@@ -309,11 +309,12 @@ $('download-btn').onclick = async () => {
   } catch (e) { status(e.message, 'error'); }
   finally { exportBusy = false; busy(false); }
 };
-$('sample-btn').onclick = () => job(async () => {
-  const canvas = document.createElement('canvas'); canvas.width = canvas.height = 128; const c = canvas.getContext('2d');
-  c.fillStyle = '#eee8d7'; c.fillRect(0,0,128,128); c.fillStyle = '#22457b'; c.fillRect(8,8,112,20); c.fillStyle = '#ca653a'; c.fillRect(18,42,92,62); c.fillStyle = '#142436'; c.fillRect(38,56,12,12); c.fillRect(78,56,12,12); c.fillRect(48,86,32,6);
-  const map = new THREE.CanvasTexture(canvas); map.colorSpace = THREE.SRGBColorSpace; map.magFilter = THREE.NearestFilter;
-  const object = new THREE.Group(); object.add(new THREE.Mesh(new THREE.BoxGeometry(1,1,1), new THREE.MeshStandardMaterial({ map, roughness: 0.8 })));
-  commit({ object, type:'sample', name:'paint-sample.glb', triangles:12, animations:[], resources:{dispose() {}} });
+$('sample-btn').onclick = () => job(async (signal, current) => {
+  status('Opening the sample…');
+  const name = 'unbothered-capybara.glb', response = await fetch(new URL(`../samples/${name}`, import.meta.url), { signal });
+  if (!response.ok) throw new Error('The sample could not be loaded. Check your connection and try again.');
+  const next = await loadModel({ buffer: await response.arrayBuffer(), name, signal });
+  if (!current()) { next.resources.dispose(); disposeObject(next.object); return; }
+  offerBatch([]); commit(next);
 });
 updatePrinter(); updateExport();

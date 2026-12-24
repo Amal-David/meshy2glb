@@ -14,7 +14,7 @@ BASE = 'https://amal-david.github.io/meshy2glb/'
 FILES = ['index.html', 'src/app.js', 'src/style.css', 'src/input.js', 'src/surface.js',
          'src/paint-worker.js', 'src/vendor/three-mf/index.js', 'src/mesh-worker.js',
          'src/vendor/meshoptimizer/meshopt_simplifier.js', 'src/vendor/meshoptimizer/meshopt_encoder.js',
-         'convert/meshy-to-glb.html', 'sitemap.xml', 'docs/INTEGRATIONS.md']
+         'samples/unbothered-capybara.glb', 'convert/meshy-to-glb.html', 'sitemap.xml', 'docs/INTEGRATIONS.md']
 ROOT = Path(__file__).resolve().parent.parent
 EXPECTED = {name: sha256((ROOT / name).read_bytes()).hexdigest() for name in FILES}
 SHA = os.environ.get('EXPECTED_SHA', 'manual')

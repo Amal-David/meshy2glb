@@ -45,18 +45,18 @@ test('direct URL and public Meshy URL resolver load without credentials; blocked
  await context.route('https://blocked.example.org/**',r=>r.abort());await page.locator('#model-url').fill('https://blocked.example.org/model.glb');await page.locator('#url-btn').click();await expect(page.locator('#status-text')).toContainText('Asset Lens');
 });
 test('textured sample paints, exports valid GLB and round-trips native paint metadata',async({page})=>{
- await page.locator('#sample-btn').click();await expect(page.locator('#model-info')).toContainText('paint-sample');await page.locator('#color-count').fill('2');await page.locator('#paint-btn').click();
+ await page.locator('#sample-btn').click();await expect(page.locator('#model-info')).toContainText('unbothered-capybara');await page.locator('#color-count').fill('2');await page.locator('#paint-btn').click();
  await expect(page.locator('#paint-report')).toContainText('triangles',{timeout:60000});await expect(page.locator('#palette input')).toHaveCount(2);
  const glb=await downloaded(page,'glb','painted');const report=await validator.validateBytes(new Uint8Array(glb.bytes));expect(report.issues.numErrors).toBe(0);expect(parseGlb(glb.bytes).json.meshes[0].primitives[0].attributes.COLOR_0).toBeDefined();
  const {readDocument}=await import('../../src/vendor/three-mf/index.js');
  for(const slicer of ['prusa','bambu','orca']){
   await page.locator('#format-select').selectOption('3mf');await page.locator('#slicer-target').selectOption(slicer);await page.locator('#print-scale').fill('100');
-  const file=await downloaded(page,'3mf','painted'),doc=readDocument(new Uint8Array(file.bytes),'paint.3mf');expect(doc.sourceTriangles).toBeGreaterThan(12);expect(doc.palette.length).toBeGreaterThanOrEqual(2);expect(doc.paintedTriangles).toBeGreaterThan(0);
+  const file=await downloaded(page,'3mf','painted'),doc=readDocument(new Uint8Array(file.bytes),'paint.3mf');expect(doc.sourceTriangles).toBeGreaterThan(1000);expect(doc.palette.length).toBeGreaterThanOrEqual(2);expect(doc.paintedTriangles).toBeGreaterThan(0);
  }
  await page.screenshot({path:'test-results/painted-workflow.png',fullPage:true});
 });
 test('displayed geometry snapshot is a valid static GLB',async({page})=>{
- await page.locator('#sample-btn').click();await expect(page.locator('#model-info')).toContainText('paint-sample');const glb=await downloaded(page,'glb','geometry');const report=await validator.validateBytes(new Uint8Array(glb.bytes));expect(report.issues.numErrors).toBe(0);expect(parseGlb(glb.bytes).json.materials).toBeUndefined();
+ await page.locator('#sample-btn').click();await expect(page.locator('#model-info')).toContainText('unbothered-capybara');const glb=await downloaded(page,'glb','geometry');const report=await validator.validateBytes(new Uint8Array(glb.bytes));expect(report.issues.numErrors).toBe(0);expect(parseGlb(glb.bytes).json.materials).toBeUndefined();
 });
 test('OBJ material conversion does not produce an empty USDZ',async({page})=>{
  await page.locator('#picker').setInputFiles({name:'triangle.obj',mimeType:'text/plain',buffer:Buffer.from('v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n')});await expect(page.locator('#model-info')).toContainText('triangle.obj');
@@ -83,23 +83,23 @@ test('quantized GLB exports as standard float geometry in GLB and glTF',async({p
  const stl=await downloaded(page,'stl');expect(stl.bytes.readUInt32LE(80)).toBe(1);
 });
 test('printer preset caps colors, sizes the print in millimeters and exports one body per color',async({page})=>{
- await page.locator('#sample-btn').click();await expect(page.locator('#model-info')).toContainText('paint-sample');
+ await page.locator('#sample-btn').click();await expect(page.locator('#model-info')).toContainText('unbothered-capybara');
  await page.locator('#printer').selectOption('snapmaker-j1');await expect(page.locator('#color-count')).toHaveValue('2');await expect(page.locator('#printer-note')).toContainText('capped at 2');
  await page.locator('#printer').selectOption('bambu-a1-mini');await page.locator('#color-count').fill('3');await page.locator('#paint-btn').click();
  await expect(page.locator('#paint-report')).toContainText('triangles',{timeout:60000});await expect(page.locator('#palette input')).toHaveCount(3);
  await page.locator('#format-select').selectOption('3mf');await expect(page.locator('#slicer-target')).toHaveValue('bambu');
- await page.locator('#print-height').fill('500');await expect(page.locator('#print-scale')).toHaveValue('500');await expect(page.locator('#print-size')).toContainText('Too large for Bambu Lab A1 mini');
+ await page.locator('#print-height').fill('500');const tall=Number(await page.locator('#print-scale').inputValue());await expect(page.locator('#print-size')).toContainText('Too large for Bambu Lab A1 mini');
  await page.locator('#fit-btn').click();await expect(page.locator('#print-size')).toContainText('Fits Bambu Lab A1 mini');expect(Number(await page.locator('#print-height').inputValue())).toBeCloseTo(179.82,1);
- await page.locator('#print-height').fill('60');await expect(page.locator('#print-size')).toContainText('60.0 × 60.0 × 60.0 mm');
+ await page.locator('#print-height').fill('60');expect(Number(await page.locator('#print-scale').inputValue())).toBeCloseTo(tall*60/500,1);await expect(page.locator('#print-size')).toContainText(/[\d.]+ × [\d.]+ × 60\.0 mm/);
  const {readDocument}=await import('../../src/vendor/three-mf/index.js');
  const painted=await downloaded(page,'3mf','painted'),paintDoc=readDocument(new Uint8Array(painted.bytes),'paint.3mf'),xs=paintDoc.objects[0].parts[0].mesh.vertices.filter((_,i)=>i%3===0),zs=paintDoc.objects[0].parts[0].mesh.vertices.filter((_,i)=>i%3===2);
- expect(Math.min(...zs)).toBeCloseTo(0,4);expect(Math.max(...zs)).toBeCloseTo(60,4);expect(Math.min(...xs)).toBeCloseTo(60,4);expect(Math.max(...xs)).toBeCloseTo(120,4);
- const parts=await downloaded(page,'3mf-parts','painted');expect(parts.name).toBe('paint-sample-painted-parts.3mf');
+ expect(zs.reduce((a,b)=>Math.min(a,b))).toBeCloseTo(0,4);expect(zs.reduce((a,b)=>Math.max(a,b))).toBeCloseTo(60,3);expect(xs.reduce((a,b)=>Math.min(a,b))+xs.reduce((a,b)=>Math.max(a,b))).toBeCloseTo(180,3);
+ const parts=await downloaded(page,'3mf-parts','painted');expect(parts.name).toBe('unbothered-capybara-painted-parts.3mf');
  const doc=readDocument(new Uint8Array(parts.bytes),'parts.3mf');expect(doc.objects[0].parts.length).toBe(3);expect(new Set(doc.objects[0].parts.map(p=>p.defaultRegion)).size).toBe(3);
- const zip=await downloaded(page,'stl-parts','painted');expect(zip.name).toBe('paint-sample-painted-parts.zip');expect(zip.bytes.subarray(0,2).toString()).toBe('PK');expect(zip.bytes.toString('latin1')).toContain('01-base-');
+ const zip=await downloaded(page,'stl-parts','painted');expect(zip.name).toBe('unbothered-capybara-painted-parts.zip');expect(zip.bytes.subarray(0,2).toString()).toBe('PK');expect(zip.bytes.toString('latin1')).toContain('01-base-');
  const stl=await downloaded(page,'stl');let low=Infinity,high=-Infinity;for(let t=0;t<stl.bytes.readUInt32LE(80);t++)for(let c=0;c<3;c++){const z=stl.bytes.readFloatLE(84+t*50+12+c*12+8);low=Math.min(low,z);high=Math.max(high,z);}
  expect(low).toBeCloseTo(0,4);expect(high).toBeCloseTo(60,3);
- await page.locator('#print-ready').uncheck();await expect(page.locator('#size-rows')).toBeHidden();const raw=await downloaded(page,'stl');expect(Math.abs(raw.bytes.readFloatLE(84+12))).toBeCloseTo(0.5,5);
+ await page.locator('#print-ready').uncheck();await expect(page.locator('#size-rows')).toBeHidden();const raw=await downloaded(page,'stl');let far=0;for(let t=0;t<raw.bytes.readUInt32LE(80);t++)for(let c=0;c<9;c++)far=Math.max(far,Math.abs(raw.bytes.readFloatLE(84+t*50+12+c*4)));expect(far).toBeLessThan(5);
  await page.locator('#export-content').selectOption('painted');await page.locator('#format-select').selectOption('3mf-parts');await page.screenshot({path:'test-results/print-workflow.png',fullPage:true});
  await page.reload();await expect(page.locator('#printer')).toHaveValue('bambu-a1-mini');
 });
