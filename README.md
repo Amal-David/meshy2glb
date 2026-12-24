@@ -4,7 +4,7 @@
 [![Live site](https://github.com/Amal-David/meshy2glb/actions/workflows/pages-smoke.yml/badge.svg)](https://github.com/Amal-David/meshy2glb/actions/workflows/pages-smoke.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-A browser app that opens `.meshy` files and other 3D models, lets you inspect them, and exports them as GLB, glTF, OBJ, STL, PLY, USDZ or a painted 3MF for 3D printing.
+A browser app that opens `.meshy` files and other 3D models, lets you inspect, repair and simplify them, and exports them as GLB, glTF, OBJ, STL, PLY, USDZ or a painted 3MF for 3D printing.
 
 **[Open the app → amal-david.github.io/meshy2glb](https://amal-david.github.io/meshy2glb/)**
 
@@ -46,7 +46,7 @@ Conversion runs in your browser. Models are not uploaded anywhere, and there is 
 
 1. Open **[amal-david.github.io/meshy2glb](https://amal-david.github.io/meshy2glb/)**.
 2. Drop a model onto the page, click **Choose files**, or paste a URL and click **Open URL**. To try the app without a file, click **Try a textured sample**.
-3. Inspect the model in the viewer.
+3. Inspect the model in the viewer. **Check and fix** says whether the mesh is closed and offers repairs.
 4. In **Export**, pick the content and format, then click **Export**.
 
 To run it on your own machine instead, see [Development](#development).
@@ -109,7 +109,11 @@ Pick what to export under **Content**, then a **Format**:
 
 ## Check and fix
 
+![A damaged lamp with Show problems on: holes outlined in red and a loose ball in cyan](docs/images/check.png)
+
 Every model is checked when it opens. The **Check and fix** panel shows the result and can repair the mesh, reduce its triangles and look for printing trouble. **Undo all edits** returns to the model as opened.
+
+For a damaged or very large model, work in this order: repair, reduce, then check for printing. If the model has more than 1,500,000 triangles, reduce it first.
 
 ### Mesh check
 
@@ -249,7 +253,7 @@ Only convert or export models you own or have permission to use.
 - Draco- and KTX2-compressed glTF files are not decoded.
 - Only `.meshy` version 1 is supported.
 - OBJ export does not include an `.mtl` file or textures.
-- Custom glTF extensions may be lost when a GLB is regenerated rather than passed through.
+- Custom glTF extensions may be lost when a GLB is regenerated rather than passed through, which includes every edited model.
 - The Meshy URL resolver uses an undocumented public endpoint and can stop working without notice.
 
 ## Troubleshooting
@@ -262,6 +266,9 @@ Only convert or export models you own or have permission to use.
 | Nothing works when running locally | WebCrypto needs a secure origin. Serve over `http://localhost` (as `./start.sh` does) or HTTPS, not `file://` or a LAN IP. |
 | USDZ export is refused | The model has rigs, instancing, multiple materials or vertex colors. Export GLB instead. |
 | A 3MF or STL prints at the wrong size | Set **Height (mm)** in the export panel before exporting; the panel shows the resulting print size. |
+| "This check needs a closed mesh" | Click **Repair mesh** first. If holes remain, raise **Small means under** and repair again. |
+| A repair leaves holes open | They are larger than the size you set, or they run across two meshes. The status line says which. |
+| The model is too large to paint | Lower it to 500,000 triangles or fewer with **Reduce triangles**. |
 | The colors are missing in Luban or Cura | Those slicers do not read paint data. Export **3MF, one body per color** or **STL per color (ZIP)**. |
 
 ## Development
@@ -311,6 +318,7 @@ src/
   contours.js, surface.js  Splits the mesh along color boundaries
   paint-adapter.js         Three.js and 3MF output for painted models
   print.js                 Printer presets, millimeter sizing, bed placement, per-color bodies
+  mesh-worker.js           Runs the mesh tools below off the main thread
   mesh-check.js            Finds holes, bad edges and loose pieces
   mesh-repair.js           Closes damaged meshes
   mesh-reduce.js           Lowers the triangle count
@@ -341,6 +349,7 @@ docs/                      Longer documentation
 - [meshoptimizer](https://github.com/zeux/meshoptimizer): mesh decompression and triangle reduction (MIT)
 - [Texture2Paint](https://github.com/EllsworOpan/Texture2Paint): 3MF writer and cleanup reference (MIT)
 - [Bob](https://github.com/Bndrwe/bob): mesh check (MIT)
+- [Sculta](https://github.com/wrong-nebula/sculta): the idea of checking overhangs and wall thickness (no code used)
 - [Oklab](https://bottosson.github.io/posts/oklab/) by Björn Ottosson: color space for palette fitting
 - [youssef02/meshy2glb](https://github.com/youssef02/meshy2glb), [Pouare514/meshy-downloader](https://github.com/Pouare514/meshy-downloader), [MeshySec](https://github.com/imluri/MeshySec) and [meshy-glb-downloader](https://github.com/Shuvam-Banerji-Seal/meshy-glb-downloader): earlier tools and ideas
 

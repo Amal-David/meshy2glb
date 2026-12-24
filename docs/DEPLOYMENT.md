@@ -6,7 +6,7 @@ The repository already uses GitHub Pages' main-branch static publisher. No new h
 
 ## Publishing
 
-Merge tested changes into `main`. The existing **pages build and deployment** job publishes the repository root. The **Verify live GitHub Pages** workflow then retries bounded, credentialless GETs until eight application resources match that checkout byte-for-byte. This checks publication and CDN propagation; it is separate from the Chromium functional tests in **Conversion and paint verification**.
+Merge tested changes into `main`. The existing **pages build and deployment** job publishes the repository root. The **Verify live GitHub Pages** workflow then retries bounded, credentialless GETs until ten application resources match that checkout byte-for-byte. This checks publication and CDN propagation; it is separate from the Chromium functional tests in **Conversion and paint verification**.
 
 To inspect or restore the setting manually: repository **Settings → Pages → Build and deployment → Deploy from a branch → main → /(root)**. Keep HTTPS enabled. Do not change this to the `docs` folder: the application entry point is root `index.html`.
 

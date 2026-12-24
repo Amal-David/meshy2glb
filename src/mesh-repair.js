@@ -125,6 +125,19 @@ export function repairMeshes(parts, { small = 0.02, keepLoose = false } = {}) {
     }
     return loops;
   };
+  // Finds what keeps a corner from being cut off inside the rim's outline, seen along its average
+  // normal: the corner itself when it points inward, or a rim vertex in the way.
+  const blockers = rim => {
+    const from = rim[0].v, points = rim.map(({ v }) => [0, 1, 2].map(k => at(v, k) - at(from, k))), normal = [0, 0, 0];
+    points.forEach((p, i) => { const q = points[(i + 1) % points.length]; for (let k = 0; k < 3; k++) normal[k] += p[(k + 1) % 3] * q[(k + 2) % 3] - p[(k + 2) % 3] * q[(k + 1) % 3]; });
+    const axis = [0, 1, 2].reduce((best, k) => Math.abs(normal[k]) > Math.abs(normal[best]) ? k : best, 0), sign = Math.sign(normal[axis]);
+    const flat = new Map(rim.map((step, i) => [step, [points[i][(axis + 1) % 3], points[i][(axis + 2) % 3]]]));
+    const left = (a, b, c) => ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) * sign;
+    return (loop, one, two, three) => {
+      const [a, b, c] = [one, two, three].map(step => flat.get(step)); if (!(left(a, b, c) > 0)) return two;
+      return loop.find(step => { if (step === one || step === two || step === three) return false; const p = flat.get(step); return left(a, b, p) >= 0 && left(b, c, p) >= 0 && left(c, a, p) >= 0; });
+    };
+  };
   const fill = () => {
     const { edges, users } = edgeUses(), added = new Set(), name = (a, b) => a < b ? a + ',' + b : b + ',' + a; let stuck = false; report.largeHoles = report.splitHoles = 0;
     const length = (a, b) => Math.hypot(at(a, 0) - at(b, 0), at(a, 1) - at(b, 1), at(a, 2) - at(b, 2));
@@ -132,13 +145,21 @@ export function repairMeshes(parts, { small = 0.02, keepLoose = false } = {}) {
       if (rim.length < 3) continue;
       if (extent(rim.map(step => step.v)) > limit) { report.largeHoles++; continue; }
       if (rim.some(step => step.part !== rim[0].part)) { report.splitHoles++; continue; }
-      // Cut the shortest available corner until a triangle is left. A cut may not reuse an edge.
-      const loop = rim.slice(), made = [], diagonals = [];
+      // Cut the shortest available corner until a triangle is left. A cut may not reuse an edge,
+      // and leaves the outline only where a bent rim offers nothing better.
+      const loop = rim.slice(), made = [], diagonals = [], blocker = blockers(rim), rate = i => {
+        const before = loop[(i + loop.length - 1) % loop.length], here = loop[i], after = loop[(i + 1) % loop.length], a = before.v, b = after.v;
+        here.size = edges.find(a, b) >= 0 || added.has(name(a, b)) ? Infinity : length(a, b); here.blocker = blocker(loop, before, here, after); here.rated = true;
+      };
       while (loop.length > 3) {
-        let best = -1, shortest = Infinity;
-        for (let i = 0; i < loop.length; i++) { const a = loop[(i + loop.length - 1) % loop.length].v, b = loop[(i + 1) % loop.length].v, size = length(a, b); if (size < shortest && edges.find(a, b) < 0 && !added.has(name(a, b))) { shortest = size; best = i; } }
+        let best = -1, shortest = Infinity, tidy = false;
+        for (let i = 0; i < loop.length; i++) {
+          // The answer stands until a neighbor or the vertex in the way is gone.
+          const here = loop[i]; if (!here.rated || here.blocker?.gone) rate(i);
+          const ear = !here.blocker; if (here.size < Infinity && (ear > tidy || ear === tidy && here.size < shortest)) { shortest = here.size; best = i; tidy = ear; }
+        }
         if (best < 0) break;
-        const a = loop[(best + loop.length - 1) % loop.length], c = loop[(best + 1) % loop.length]; made.push([a, loop[best], c]); added.add(name(a.v, c.v)); diagonals.push(name(a.v, c.v)); loop.splice(best, 1);
+        const a = loop[(best + loop.length - 1) % loop.length], c = loop[(best + 1) % loop.length]; made.push([a, loop[best], c]); added.add(name(a.v, c.v)); diagonals.push(name(a.v, c.v)); loop[best].gone = true; a.rated = c.rated = false; loop.splice(best, 1);
       }
       if (loop.length > 3 || users[edges.find(loop[0].v, loop[1].v)]?.some(face => face.v.includes(loop[2].v))) { diagonals.forEach(diagonal => added.delete(diagonal)); rim.forEach(step => cut(step.face)); stuck = true; continue; }
       made.push(loop); report.filledHoles++;

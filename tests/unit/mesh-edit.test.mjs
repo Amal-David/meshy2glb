@@ -162,3 +162,15 @@ test('a wall that tapers to a thin edge is found on large faces', () => {
   const wedge = { positions: [0,0,0, 100,0,0, 100,0,40, 0,0,40, 0,20,0, 100,0.2,0, 100,0.2,40, 0,20,40], indices: [0,1,2,0,2,3,4,7,6,4,6,5,0,4,5,0,5,1,3,2,6,3,6,7,0,3,7,0,7,4,1,5,6,1,6,2] };
   const { thinArea, area } = checkPrint([wedge], { scale: 1, minWall: 0.8 }); assert.ok(thinArea > 0 && thinArea / area < 0.1);
 });
+
+test('a hole with a dented outline is filled without folding over', () => {
+  // Prisms standing on z = 0 with the top missing. The filling must cover each outline exactly once.
+  const outlines = [[[4,0],[2.8,3.5],[-1.2,5.4],[-5,2.4],[-4.1,-2],[-0.3,-1.5],[0.6,-0.8]], Array.from({ length: 14 }, (_, i) => { const r = i % 2 ? 0.35 : 1 + i / 20, a = i / 7 * Math.PI; return [r * Math.cos(a), r * Math.sin(a)]; })];
+  for (const outline of outlines) {
+    const n = outline.length, positions = [0, 1].flatMap(z => outline.flatMap(p => [...p, z])), sides = outline.flatMap((_, i) => { const j = (i + 1) % n; return [i, j, j + n, i, j + n, i + n]; });
+    const part = { positions, indices: sides, materialIds: new Array(n * 2).fill(0) }, { parts } = repairMeshes([part], { small: 1 }), result = checked([part], parts);
+    const cross = (a, b, c) => ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])) / 2, area = outline.reduce((sum, p, i) => sum + cross([0, 0], p, outline[(i + 1) % n]), 0);
+    let covered = 0; for (let t = n * 6; t < parts[0].indices.length; t += 3) covered += Math.abs(cross(...[0, 1, 2].map(k => outline[parts[0].indices[t + k] % n])));
+    assert.equal(result.closed, true); assert.ok(Math.abs(covered - area * 2) < 1e-9, `${covered} covered of ${area * 2}`);
+  }
+});
