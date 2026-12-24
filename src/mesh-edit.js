@@ -45,10 +45,14 @@ export function editModel(root) {
 }
 
 // Clips without the tracks whose node an edit removed. A clip left with none would make an invalid GLB.
-export const liveClips = (root, clips = []) => clips.flatMap(clip => {
-  const tracks = clip.tracks.filter(({ name }) => THREE.PropertyBinding.findNode(root, THREE.PropertyBinding.parseTrackName(name).nodeName));
-  return tracks.length === clip.tracks.length ? clip : tracks.length ? new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode) : [];
-});
+export function liveClips(root, clips = []) {
+  // What PropertyBinding.findNode() accepts, collected once: it searches the whole model for every track.
+  const known = new Set([undefined, '', '.']); root.traverse(({ name, uuid }) => known.add(name).add(uuid)); root.skeleton?.bones.forEach(({ name }) => known.add(name));
+  return clips.flatMap(clip => {
+    const tracks = clip.tracks.filter(({ name }) => known.has(THREE.PropertyBinding.parseTrackName(name).nodeName));
+    return tracks.length === clip.tracks.length ? clip : tracks.length ? new THREE.AnimationClip(clip.name, clip.duration, tracks, clip.blendMode) : [];
+  });
+}
 
 function rebuild({ node, sourceIndex, hidden }, { indices, materialIds, turned }) {
   if (!indices.length && !hidden.length && !node.children.length) { node.removeFromParent(); return; }

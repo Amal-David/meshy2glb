@@ -77,7 +77,7 @@ The check covers the model as opened or edited, not a painted snapshot, up to 5,
 
 **Repair mesh** removes loose pieces, cuts out faces around edges shared by three or more, turns faces to agree with their neighbors, and fills holes. It only removes pieces and fills holes smaller than the size you set, as a percentage of the model's diagonal (2% by default). Raise it to close larger holes; larger loose parts go too, but the largest piece always stays.
 
-The mesh check runs again afterwards, and the status line names what was left as it is. Filled holes stretch the surrounding texture over the gap. A hole that runs across two meshes stays open; loaders often make one mesh per material. Solids that only touch along an edge, such as diagonal cubes, stay whole and still count as a shared edge, unless the contact is smaller than 2% of the model. If a repair would leave more bad edges than it started with, the model stays unchanged. Repair takes up to 1,500,000 triangles.
+The mesh check runs again afterwards, and the status line names what was left as it is. Filled holes stretch the surrounding texture over the gap. A hole that runs across two meshes stays open; loaders often make one mesh per material. Solids that only touch along an edge, such as diagonal cubes, stay whole and still count as a shared edge, unless the contact is smaller than 2% of the model. If a repair would open new gaps, the model stays unchanged. Repair takes up to 1,500,000 triangles.
 
 ### Reduce triangles
 

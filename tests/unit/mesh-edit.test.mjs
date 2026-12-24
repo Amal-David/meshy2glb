@@ -197,6 +197,12 @@ test('repair leaves a model alone when removing far-off debris would part its se
   const cube = box(1, 1, 1), front = without(cube, [2,3,4,5,6,7,8,9,10,11]), rest = without(cube, [0, 1]); front.positions = front.positions.map(v => v + 5e-4);
   const parts = [front, rest, box(0.01, 0.01, 0.01, [1000, 0, 0])], { report, parts: results } = repairMeshes(parts);
   assert.equal(report.worse, true); assert.deepEqual(results, parts);
+  // Open edges that go with the debris do not make up for the parted seams.
+  const flakes = [0, 1, 2, 3, 4].map(i => ({ positions: [0,0,0, 0.01,0,0, 0,0.01,0].map((v, k) => k % 3 ? v : v + 990 + i), indices: [0, 1, 2], materialIds: [0] }));
+  assert.equal(repairMeshes([...parts, ...flakes]).report.worse, true);
+  // Here corners near one point join only if the face with the first material comes first.
+  const point = x => [x, 0, 0], p = [1, 0, 0], q = [0, 1, 0], r = [0, 0, 1], tetra = { positions: [point(0), p, q, point(7.5e-7), q, r, point(1.5e-6), r, p, p, r, q].flat(), indices: [0,1,2,3,4,5,6,7,8,9,10,11], materialIds: [1, 0, 1, 1] };
+  assert.deepEqual(repairMeshes([tetra, flakes[0]]).parts.map(part => part.materialIds.length), [4, 0]);
   // The same debris goes when the seams hold without it.
   const sound = [cube, parts[2]]; assert.deepEqual(repairMeshes(sound).parts.map(part => part.materialIds.length), [12, 0]);
 });
