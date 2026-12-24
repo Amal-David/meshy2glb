@@ -21,6 +21,7 @@ Remote glTF companions must be same-origin and fit the aggregate resource budget
 Build with Node 22:
 
 ```sh
+npm ci
 npm run build:extension
 ```
 
