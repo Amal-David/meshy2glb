@@ -122,7 +122,7 @@ Every model is checked when it opens. The **Check and fix** panel shows the resu
 | Separate pieces | Parts that share no corner with each other. Normal for a multi-part model; many tiny ones are usually debris. |
 | Pieces facing inward | Either a hollow inside the model or a part turned inside out. |
 
-**Show problems** marks the bad edges in red and everything except the largest piece in cyan, including what is hidden behind other surfaces. It draws up to 500,000 of each and says so when there are more; the counts are always complete. For a closed model, the export panel also shows the solid volume in cm³ at the chosen print size; where closed pieces overlap, the overlap is counted twice.
+**Show problems** marks the bad edges in red and everything except the largest piece in cyan, including what is hidden behind other surfaces. It draws up to 500,000 of each and says so when there are more; the counts are always complete. For a closed model, the export panel also shows the solid volume in cm³ at the chosen print size; where closed pieces overlap, the overlap is counted twice, and no volume is shown when a piece faces inward.
 
 The check covers the model as opened or edited, not a painted snapshot, up to 5,000,000 triangles.
 
@@ -130,11 +130,13 @@ The check covers the model as opened or edited, not a painted snapshot, up to 5,
 
 **Repair mesh** removes loose pieces, cuts out faces around edges shared by three or more, turns faces to agree with their neighbors, and fills holes. It only removes pieces and fills holes smaller than the size you set, as a percentage of the model's diagonal (2% by default). Raise it to close larger holes; larger loose parts go too, but the largest piece always stays.
 
-The mesh check runs again afterwards and lists anything left. Filled holes stretch the surrounding texture over the gap. A hole that runs across two meshes or materials loaded as separate meshes stays open. Repair takes up to 1,500,000 triangles.
+The mesh check runs again afterwards, and the status line names what was left as it is. Filled holes stretch the surrounding texture over the gap. A hole that runs across two meshes stays open; loaders often make one mesh per material. Solids that only touch along an edge, such as diagonal cubes, stay whole and still count as a shared edge. If a repair would leave more bad edges than it started with, the model stays unchanged. Repair takes up to 1,500,000 triangles.
 
 ### Reduce triangles
 
 Set a target and click **Reduce triangles**, for example to bring a model under the 500,000-triangle paint limit. Textures, normals, vertex colors, rigs and animation clips stay attached. If going lower would tear a texture or a border between materials, the app stops above the target and says so.
+
+A strong reduction can make parts of the surface touch. The app closes these spots again where it can, and the mesh check shows any that remain.
 
 Models that repeat a mesh by instancing cannot be repaired or reduced.
 

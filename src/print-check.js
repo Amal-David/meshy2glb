@@ -1,7 +1,7 @@
 // Overhangs and thin walls of a closed mesh at a given print size. Model space is Y up.
-import { bounds } from './print.js';
+import { bounds, printSize } from './print.js';
 
-const LEAF = 4;
+const LEAF = 4, DRAW_LIMIT = 500000, MAX_SPLIT = 32;
 // Bounding boxes over triangles in Morton order: a complete binary tree with node n's
 // children at 2n + 1 and 2n + 2, and LEAF consecutive triangles under each leaf.
 function boxTree(corners, box) {
@@ -22,7 +22,7 @@ function boxTree(corners, box) {
 // meshes: [{ positions, indices }] in world space, closed and facing outward. scale:
 // millimeters per unit. minWall: millimeters. Faces tilted more than 45° past vertical
 // need support unless they rest on the bed. Areas are in cm² at the print size.
-export function checkPrint(meshes, { scale, minWall, drawLimit = 500000 }) {
+export function checkPrint(meshes, { scale, minWall }) {
   if (!(scale > 0) || !(minWall > 0)) throw new Error('Choose a print size and a wall thickness above zero');
   const corners = new Float64Array(meshes.reduce((sum, mesh) => sum + mesh.indices.length, 0) * 3); let write = 0;
   for (const { positions: p, indices } of meshes) for (const i of indices) { corners[write++] = p[i * 3]; corners[write++] = p[i * 3 + 1]; corners[write++] = p[i * 3 + 2]; }
@@ -34,12 +34,12 @@ export function checkPrint(meshes, { scale, minWall, drawLimit = 500000 }) {
     const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx, length = Math.hypot(x, y, z); if (!length) continue;
     normals[t * 3] = x / length; normals[t * 3 + 1] = y / length; normals[t * 3 + 2] = z / length;
     areas[t] = length / 2 * unit; found.area += areas[t];
-    if (y / length < -Math.SQRT1_2 - 1e-6 && Math.max(corners[o + 1], corners[o + 4], corners[o + 7]) > bed) { found.overhangArea += areas[t]; if (overhang.length < drawLimit) overhang.push(t); }
+    if (y / length < -Math.SQRT1_2 - 1e-6 && Math.max(corners[o + 1], corners[o + 4], corners[o + 7]) > bed) { found.overhangArea += areas[t]; if (overhang.length < DRAW_LIMIT) overhang.push(t); }
   }
   const { order, leaves, low, high } = boxTree(corners, box), stack = new Int32Array(64);
-  // Is there an opposite wall within reach, straight in from the middle of face t?
-  const backed = t => {
-    const o = [0, 1, 2].map(k => (corners[t * 9 + k] + corners[t * 9 + 3 + k] + corners[t * 9 + 6 + k]) / 3), d = [-normals[t * 3], -normals[t * 3 + 1], -normals[t * 3 + 2]];
+  // Is there an opposite wall within reach, straight in from point o on face t?
+  const backed = (t, o) => {
+    const d = [-normals[t * 3], -normals[t * 3 + 1], -normals[t * 3 + 2]];
     let top = 0; stack[top++] = 0;
     while (top) {
       const n = stack[--top]; if (low[n * 3] > high[n * 3]) continue; // padding, holds no triangle
@@ -62,9 +62,19 @@ export function checkPrint(meshes, { scale, minWall, drawLimit = 500000 }) {
     }
     return false;
   };
-  for (let t = 0; t < count; t++) if (areas[t] && backed(t)) { found.thinArea += areas[t]; if (thin.length < drawLimit) thin.push(t); }
+  for (let t = 0; t < count; t++) {
+    if (!areas[t]) continue;
+    // A large face is tested at the middle of equal parts about two walls wide, so that one tapering
+    // to a thin edge is found.
+    const [a, b, c] = [0, 3, 6].map(k => corners.subarray(t * 9 + k, t * 9 + k + 3)), side = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+    const split = Math.min(MAX_SPLIT, Math.ceil(Math.max(side(a, b), side(b, c), side(c, a)) / (reach * 2))); let hits = 0;
+    for (let i = 0; i < split; i++) for (let j = 0; j < split - i; j++) for (const third of i + j < split - 1 ? [1 / 3, 2 / 3] : [1 / 3]) {
+      const u = (i + third) / split, v = (j + third) / split; if (backed(t, [0, 1, 2].map(k => a[k] + (b[k] - a[k]) * u + (c[k] - a[k]) * v))) hits++;
+    }
+    if (hits) { found.thinArea += areas[t] * hits / split ** 2; if (thin.length < DRAW_LIMIT) thin.push(t); }
+  }
   const draw = list => { const out = new Float32Array(list.length * 9); list.forEach((t, i) => out.set(corners.subarray(t * 9, t * 9 + 9), i * 9)); return out; };
-  return { ...found, size: [box.extent[0] * scale, box.extent[2] * scale, box.extent[1] * scale], minWall, overhangFaces: draw(overhang), thinFaces: draw(thin), partial: overhang.length === drawLimit || thin.length === drawLimit };
+  return { ...found, size: printSize(box.extent, scale), minWall, overhangFaces: draw(overhang), thinFaces: draw(thin) };
 }
 
 export function describePrint({ size, area, overhangArea, thinArea, minWall }) {

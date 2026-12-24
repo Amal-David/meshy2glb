@@ -1,6 +1,6 @@
 // Print preparation: printer presets, millimetre sizing, bed placement and
 // one-body-per-colour output. No three.js, so it runs in tests and workers alike.
-import { VertexIndex, EdgeIndex } from './vertex-index.js';
+import { VertexIndex, EdgeIndex, finder } from './vertex-index.js';
 
 // bed: usable X, Y, Z in millimetres. slots: filaments the usual setup loads.
 // fixed: the count cannot be extended (toolheads or extruders, not stackable feeders).
@@ -105,7 +105,7 @@ export function splitByColor(result, depth, welded = weld(result)) {
   // connected through that colour's faces. Where two patches merely touch at a point,
   // each keeps its own copy, so their walls do not fuse into a non-manifold edge.
   const fan = new Int32Array(T * 3); for (let i = 0; i < fan.length; i++) fan[i] = i;
-  const find = i => { while (fan[i] !== i) { fan[i] = fan[fan[i]]; i = fan[i]; } return i; };
+  const find = finder(fan);
   const inside = (t, e) => { const edge = edgeOf[t * 3 + e], other = uses[edge] === 2 ? (first[edge] === t ? second[edge] : first[edge]) : -1; return other >= 0 && other !== t && labels[other] === labels[t] ? other : -1; };
   for (let t = 0; t < T; t++) for (let e = 0; e < 3; e++) {
     const other = inside(t, e); if (other < t) continue;

@@ -1,7 +1,7 @@
 // Closes damaged meshes: drops collapsed and repeated faces and small loose pieces, cuts
 // out faces around edges shared by three or more, turns faces to agree with their
-// neighbors, and fills small holes. Filled faces reuse the vertices around the hole.
-import { weldMeshes, EdgeIndex } from './vertex-index.js';
+// neighbors, and fills small holes. Never returns more bad edges than it was given. Filled faces reuse the vertices around the hole.
+import { weldMeshes, EdgeIndex, finder } from './vertex-index.js';
 
 const ROUNDS = 12;
 export const REPAIR_LIMIT = 1500000;
@@ -13,30 +13,23 @@ export function repairMeshes(parts, { small = 0.02, keepLoose = false } = {}) {
   if (total > REPAIR_LIMIT) throw new Error(`Repair takes up to ${REPAIR_LIMIT.toLocaleString('en-US')} triangles; reduce the model first`);
   const { ids, positions: joined } = weldMeshes(parts);
   // Per face: welded vertex ids, the part and its own vertices, and the material.
-  let faces = []; const key = new Map(), report = { collapsed: 0, loosePieces: 0, looseFaces: 0, cut: 0, turned: 0, filledHoles: 0, addedFaces: 0 };
+  let faces = []; const report = { collapsed: 0, loosePieces: 0, cut: 0, turned: 0, filledHoles: 0, largeHoles: 0, splitHoles: 0, touching: 0 };
   parts.forEach(({ indices, materialIds }, part) => {
     for (let t = 0; t < materialIds.length; t++) {
       const source = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
-      faces.push({ v: source.map(i => ids[part][i]), source, part, material: materialIds[t], alive: true });
+      faces.push({ v: source.map(i => ids[part][i]), source, part, material: materialIds[t], turned: false, alive: true, seen: 0 });
     }
   });
   const at = (v, k) => joined[v * 3 + k], count = joined.length / 3;
-  const extent = ids => { let sum = 0; for (let k = 0; k < 3; k++) { let low = Infinity, high = -Infinity; for (const v of ids) { const x = at(v, k); if (x < low) low = x; if (x > high) high = x; } sum += (high - low) ** 2; } return Math.sqrt(sum); };
+  const box = vertices => { const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity]; for (const v of vertices) for (let k = 0; k < 3; k++) { const x = at(v, k); if (x < low[k]) low[k] = x; if (x > high[k]) high[k] = x; } return { low, high }; };
+  const diagonal = ({ low, high }) => Math.sqrt(low.reduce((sum, v, k) => sum + (high[k] - v) ** 2, 0)), extent = vertices => diagonal(box(vertices));
   const limit = small * extent({ *[Symbol.iterator]() { for (let v = 0; v < count; v++) yield v; } });
-  const sweep = () => { faces = faces.filter(face => face.alive); };
-
-  // Two copies of a face with opposite winding enclose nothing, so both go.
-  const wound = ([a, b, c]) => a < b === b < c ? a < c : a > c;
-  for (const face of faces) {
-    const [a, b, c] = face.v; if (a === b || b === c || c === a) { face.alive = false; report.collapsed++; continue; }
-    const name = [a, b, c].sort((x, y) => x - y).join(), twin = key.get(name);
-    if (!twin?.alive) { key.set(name, face); continue; }
-    face.alive = false; report.collapsed++; if (wound(face.v) !== wound(twin.v)) { twin.alive = false; report.collapsed++; }
-  }
-  key.clear(); sweep();
+  // Which faces run along each edge; rebuilt after faces come or go.
+  let uses = null, visit = 0;
+  const sweep = () => { const alive = faces.filter(face => face.alive); if (alive.length < faces.length) uses = null; faces = alive; };
 
   const pieces = () => {
-    const parent = Int32Array.from({ length: count }, (_, i) => i), find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+    const parent = Int32Array.from({ length: count }, (_, i) => i), find = finder(parent);
     for (const { v } of faces) { parent[find(v[0])] = find(v[1]); parent[find(v[1])] = find(v[2]); }
     const groups = new Map(); for (const face of faces) { const root = find(face.v[0]); if (!groups.has(root)) groups.set(root, []); groups.get(root).push(face); }
     return [...groups.values()].sort((a, b) => b.length - a.length);
@@ -44,99 +37,154 @@ export function repairMeshes(parts, { small = 0.02, keepLoose = false } = {}) {
   const dropLoose = () => {
     if (keepLoose) return;
     for (const piece of pieces().slice(1)) {
-      const ids = new Set(piece.flatMap(face => face.v)); if (extent(ids) > limit) continue;
-      report.loosePieces++; report.looseFaces += piece.length; for (const face of piece) face.alive = false;
+      if (extent(new Set(piece.flatMap(face => face.v))) > limit) continue;
+      report.loosePieces++; for (const face of piece) face.alive = false;
     }
     sweep();
   };
   const edgeUses = () => {
+    if (uses) return uses;
     const edges = new EdgeIndex(Math.ceil(faces.length * 1.5)), users = [];
     faces.forEach(face => { for (let e = 0; e < 3; e++) { const id = edges.id(face.v[e], face.v[(e + 1) % 3]); (users[id] ??= []).push(face); } });
-    return { edges, users };
+    return uses = { edges, users };
   };
+  // Repeated faces go. Two copies back to back are the sides of a thin sheet and stay, unless
+  // the sheet covers part of another surface; then one copy is enough.
+  const dropRepeats = () => {
+    const known = new Set(), backs = [], wound = ([a, b, c]) => a < b === b < c ? a < c : a > c;
+    for (const face of faces) {
+      const [a, b, c] = face.v, name = [a, b, c].sort((x, y) => x - y).join(), side = wound(face.v);
+      if (known.has(name + side)) { face.alive = false; report.collapsed++; continue; }
+      known.add(name + side); if (known.has(name + !side)) backs.push(face);
+    }
+    sweep(); if (!backs.length) return;
+    const { edges, users } = edgeUses();
+    for (const face of backs) if (face.v.some((v, e) => users[edges.id(v, face.v[(e + 1) % 3])].length % 2)) { face.alive = false; report.collapsed++; }
+    sweep();
+  };
+
   const runs = (face, a, b) => face.v.some((v, e) => v === a && face.v[(e + 1) % 3] === b);
   const cut = face => { if (face.alive) { face.alive = false; report.cut++; } };
 
-  const cutShared = () => { for (const users of edgeUses().users) if (users.length > 2) users.forEach(cut); sweep(); };
+  // As many faces run one way along the edge as the other, so it bounds a solid. With four
+  // or more, solids only touch there, like diagonal cubes.
+  const balanced = (users, id) => users.length % 2 === 0 && users.filter(face => runs(face, edges(id), edges(id, 1))).length * 2 === users.length;
+  const edges = (id, end = 0) => uses.edges.keys[id * 2 + end];
+  // Cuts out the faces around shared edges. Where that would open a hole too large to fill,
+  // touching solids are left as they are and only odd faces go.
+  const cutShared = () => {
+    const parent = Int32Array.from({ length: count }, (_, i) => i), find = finder(parent), shared = edgeUses().users.filter(users => users.length > 2), groups = new Map();
+    for (const { v } of shared.flat()) { parent[find(v[0])] = find(v[1]); parent[find(v[1])] = find(v[2]); }
+    for (const { v } of shared.flat()) { const root = find(v[0]); if (!groups.has(root)) groups.set(root, new Set()); v.forEach(id => groups.get(root).add(id)); }
+    const large = new Set([...groups].filter(([, vertices]) => extent(vertices) > limit).map(([root]) => root));
+    for (const users of shared) if (users.length % 2 || !large.has(find(users[0].v[0]))) users.forEach(cut);
+    sweep();
+  };
   // Walks each surface from its first face and turns the faces that disagree.
   const agree = () => {
-    const { edges, users } = edgeUses(), seen = new Set();
+    const { edges, users } = edgeUses(); visit++;
     for (const start of faces) {
-      if (seen.has(start)) continue;
-      const stack = [start], walked = []; seen.add(start); let turned = 0;
+      if (start.seen === visit) continue;
+      const stack = [start], walked = []; start.seen = visit; let turned = 0;
       while (stack.length) {
         const face = stack.pop(); walked.push(face);
         for (let e = 0; e < 3; e++) {
-          const a = face.v[e], b = face.v[(e + 1) % 3], other = users[edges.id(a, b)].find(user => user !== face); if (!other) continue;
-          if (!seen.has(other)) { seen.add(other); if (runs(other, a, b)) { flip(other); turned++; } stack.push(other); }
+          const a = face.v[e], b = face.v[(e + 1) % 3], pair = users[edges.id(a, b)]; if (pair.length !== 2) continue;
+          const other = pair[0] === face ? pair[1] : pair[0];
+          if (other.seen !== visit) { other.seen = visit; if (runs(other, a, b)) { flip(other); turned++; } stack.push(other); }
         }
       }
       // The walk may have started on one of the few wrong faces: turn the minority instead.
       if (turned * 2 > walked.length) { walked.forEach(flip); turned = walked.length - turned; }
       report.turned += turned;
     }
-    // One-sided surfaces cannot agree everywhere; open them where they clash.
-    users.forEach((pair, id) => { if (pair.length === 2 && runs(pair[0], edges.keys[id * 2], edges.keys[id * 2 + 1]) === runs(pair[1], edges.keys[id * 2], edges.keys[id * 2 + 1])) pair.forEach(cut); });
-    sweep();
+    // One-sided surfaces cannot agree everywhere; open them where they clash. Each cut can
+    // leave an odd face at another shared edge.
+    for (let cuts = -1; cuts !== report.cut;) { cuts = report.cut; edgeUses().users.forEach((list, id) => { if (list.length > 1 && !balanced(list, id)) list.forEach(cut); }); sweep(); }
   };
-  const flip = face => { face.v.reverse(); face.source.reverse(); };
+  const flip = face => { face.v.reverse(); face.source.reverse(); face.turned = !face.turned; };
 
-  // Rims as closed loops of { v, source, part, material }, each vertex at most once per loop.
+  // Rims as closed loops of corners, each vertex at most once per loop.
   const rims = ({ edges, users }) => {
-    const open = new Map(), corner = (face, e) => ({ v: face.v[e], source: face.source[e], part: face.part, material: face.material, face, e });
+    const open = new Map(), corner = (face, e) => ({ v: face.v[e], source: face.source[e], part: face.part, material: face.material, turned: face.turned, face, e });
     for (const pair of users) if (pair.length === 1) { const face = pair[0]; for (let e = 0; e < 3; e++) if (users[edges.id(face.v[e], face.v[(e + 1) % 3])].length === 1) open.set(face.v[e] + '>' + face.v[(e + 1) % 3], corner(face, e)); }
+    // The face beyond the edge from v to far. Where solids touch, faces running opposite ways are paired in order.
+    const across = (users, face, v, far) => users.filter(user => runs(user, far, v))[users.filter(user => runs(user, v, far)).indexOf(face)];
     const loops = [];
-    while (open.size) {
-      const [name, first] = open.entries().next().value; open.delete(name); const path = [first]; let here = first;
+    for (const [name, first] of open) {
+      open.delete(name); const path = [first], places = new Map([[first.v, 0]]); let here = first;
       for (;;) {
         // Turn around the end vertex, face by face, to the rim edge that leaves it.
         let { face, e } = here; const v = face.v[(e + 1) % 3]; e = (e + 1) % 3;
-        for (;;) { const pair = users[edges.id(v, face.v[(e + 1) % 3])]; if (pair.length === 1) break; face = pair[0] === face ? pair[1] : pair[0]; e = face.v.indexOf(v); }
+        for (;;) { const far = face.v[(e + 1) % 3], pair = users[edges.id(v, far)]; if (pair.length === 1) break; face = across(pair, face, v, far); e = face.v.indexOf(v); }
         const next = corner(face, e), id = v + '>' + face.v[(e + 1) % 3]; if (!open.delete(id)) break;
-        const again = path.findIndex(step => step.v === v); if (again >= 0) loops.push(path.splice(again));
-        path.push(next); here = next;
+        if (places.has(v)) { const loop = path.splice(places.get(v)); for (const step of loop) places.delete(step.v); loops.push(loop); }
+        places.set(v, path.length); path.push(next); here = next;
       }
       if (path.length) loops.push(path);
     }
     return loops;
   };
   const fill = () => {
-    const uses = edgeUses(), added = new Map(), name = (a, b) => a < b ? a + ',' + b : b + ',' + a; let stuck = false;
-    const length = (a, b) => Math.hypot(at(a, 0) - at(b, 0), at(a, 1) - at(b, 1), at(a, 2) - at(b, 2)), present = new Set();
-    for (const { v } of faces) for (let e = 0; e < 3; e++) present.add(name(v[e], v[(e + 1) % 3]));
-    for (const rim of rims(uses)) {
-      if (rim.length < 3 || extent(rim.map(step => step.v)) > limit || rim.some(step => step.part !== rim[0].part)) continue;
+    const { edges, users } = edgeUses(), added = new Set(), name = (a, b) => a < b ? a + ',' + b : b + ',' + a; let stuck = false; report.largeHoles = report.splitHoles = 0;
+    const length = (a, b) => Math.hypot(at(a, 0) - at(b, 0), at(a, 1) - at(b, 1), at(a, 2) - at(b, 2));
+    for (const rim of rims({ edges, users })) {
+      if (rim.length < 3) continue;
+      if (extent(rim.map(step => step.v)) > limit) { report.largeHoles++; continue; }
+      if (rim.some(step => step.part !== rim[0].part)) { report.splitHoles++; continue; }
       // Cut the shortest available corner until a triangle is left. A cut may not reuse an edge.
-      const loop = rim.slice(), made = [], cuts = [];
+      const loop = rim.slice(), made = [], diagonals = [];
       while (loop.length > 3) {
         let best = -1, shortest = Infinity;
-        for (let i = 0; i < loop.length; i++) { const a = loop[(i + loop.length - 1) % loop.length].v, b = loop[(i + 1) % loop.length].v, size = length(a, b); if (size < shortest && !present.has(name(a, b)) && !added.has(name(a, b))) { shortest = size; best = i; } }
+        for (let i = 0; i < loop.length; i++) { const a = loop[(i + loop.length - 1) % loop.length].v, b = loop[(i + 1) % loop.length].v, size = length(a, b); if (size < shortest && edges.find(a, b) < 0 && !added.has(name(a, b))) { shortest = size; best = i; } }
         if (best < 0) break;
-        const a = loop[(best + loop.length - 1) % loop.length], c = loop[(best + 1) % loop.length]; made.push([a, loop[best], c]); added.set(name(a.v, c.v), true); cuts.push(name(a.v, c.v)); loop.splice(best, 1);
+        const a = loop[(best + loop.length - 1) % loop.length], c = loop[(best + 1) % loop.length]; made.push([a, loop[best], c]); added.add(name(a.v, c.v)); diagonals.push(name(a.v, c.v)); loop.splice(best, 1);
       }
-      if (loop.length > 3 || uses.users[uses.edges.id(loop[0].v, loop[1].v)]?.some(face => face.v.includes(loop[2].v))) { cuts.forEach(cutName => added.delete(cutName)); rim.forEach(step => cut(step.face)); stuck = true; continue; }
-      made.push(loop); report.filledHoles++; report.addedFaces += made.length;
+      if (loop.length > 3 || users[edges.find(loop[0].v, loop[1].v)]?.some(face => face.v.includes(loop[2].v))) { diagonals.forEach(diagonal => added.delete(diagonal)); rim.forEach(step => cut(step.face)); stuck = true; continue; }
+      made.push(loop); report.filledHoles++;
       // The rim runs along its faces, so the filling runs the other way.
-      for (const triangle of made) { const [c, b, a] = triangle; faces.push({ v: [a.v, b.v, c.v], source: [a.source, b.source, c.source], part: a.part, material: a.material, alive: true }); }
+      for (const triangle of made) { const [c, b, a] = triangle; faces.push({ v: [a.v, b.v, c.v], source: [a.source, b.source, c.source], part: a.part, material: a.material, turned: a.turned, alive: true, seen: 0 }); }
+      uses = null;
     }
     sweep(); return stuck;
   };
 
+  // A piece facing inward is turned, unless it lies in another one and may be a hollow.
+  // Hollows turn along with the piece around them.
+  const faceOut = () => {
+    const whole = new Set(faces), { users } = edgeUses(), outer = [];
+    users.forEach((list, id) => { if (list.length !== 2 || !balanced(list, id)) list.forEach(face => whole.delete(face)); });
+    const solids = pieces().filter(piece => piece.every(face => whole.has(face))).map(piece => ({ piece, box: box(new Set(piece.flatMap(face => face.v))) })).sort((a, b) => diagonal(b.box) - diagonal(a.box));
+    for (const solid of solids) {
+      const around = outer.find(({ box: { low, high } }) => solid.box.low.every((v, k) => v >= low[k]) && solid.box.high.every((v, k) => v <= high[k]));
+      if (!around) outer.push(solid);
+      solid.turn = around ? around.turn : volume(solid.piece) < 0; if (solid.turn) { solid.piece.forEach(flip); report.turned += solid.piece.length; }
+    }
+  };
+  const volume = piece => {
+    const from = piece[0].v[0]; let sum = 0;
+    for (const { v } of piece) { const [a, b, c] = v.map(id => [0, 1, 2].map(k => at(id, k) - at(from, k))); sum += a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]); }
+    return sum;
+  };
+  const badEdges = () => { let sum = 0; edgeUses().users.forEach((users, id) => { if (users.length !== 2 || !balanced(users, id)) sum++; }); return sum; };
+
+  for (const face of faces) if (new Set(face.v).size < 3) { face.alive = false; report.collapsed++; }
+  sweep(); const before = badEdges(); dropRepeats();
   dropLoose();
-  for (let round = 0; round < ROUNDS; round++) { const before = report.cut; cutShared(); agree(); dropLoose(); if (!fill() && report.cut === before) break; }
+  for (let round = 0; round < ROUNDS; round++) { const cuts = report.cut; cutShared(); agree(); dropLoose(); if (!fill() && report.cut === cuts) break; }
+  if (badEdges() > before) return { report: { worse: true }, parts };
+  if (!keepLoose) faceOut();
+  edgeUses().users.forEach(users => { if (users.length > 2) report.touching++; });
 
-  // A solid whose faces all point inward is turned as a whole.
-  let volume = 0; const [main = []] = pieces();
-  for (const { v: [a, b, c] } of main) volume += (at(a, 0) - at(main[0].v[0], 0)) * ((at(b, 1) - at(a, 1)) * (at(c, 2) - at(a, 2)) - (at(b, 2) - at(a, 2)) * (at(c, 1) - at(a, 1))) + (at(a, 1) - at(main[0].v[0], 1)) * ((at(b, 2) - at(a, 2)) * (at(c, 0) - at(a, 0)) - (at(b, 0) - at(a, 0)) * (at(c, 2) - at(a, 2))) + (at(a, 2) - at(main[0].v[0], 2)) * ((at(b, 0) - at(a, 0)) * (at(c, 1) - at(a, 1)) - (at(b, 1) - at(a, 1)) * (at(c, 0) - at(a, 0)));
-  if (volume < 0) { main.forEach(flip); report.turned += main.length; }
-
-  const results = parts.map(() => ({ indices: [], materialIds: [] }));
-  for (const face of faces) { const out = results[face.part]; out.indices.push(...face.source); out.materialIds.push(face.material); }
-  return { report, parts: results.map(({ indices, materialIds }) => ({ indices: Uint32Array.from(indices), materialIds: Uint16Array.from(materialIds) })) };
+  const results = parts.map(() => ({ indices: [], materialIds: [], turned: [] }));
+  for (const face of faces) { const out = results[face.part]; out.indices.push(...face.source); out.materialIds.push(face.material); out.turned.push(face.turned ? 1 : 0); }
+  return { report, parts: results.map(({ indices, materialIds, turned }) => ({ indices: Uint32Array.from(indices), materialIds: Uint16Array.from(materialIds), turned: Uint8Array.from(turned) })) };
 }
 
-export function describeRepair({ collapsed, loosePieces, cut, turned, filledHoles }) {
+export function describeRepair({ collapsed, loosePieces, cut, turned, filledHoles, largeHoles, splitHoles, touching, worse }) {
+  if (worse) return 'left as it was, because repairing would open more edges than it closes';
   const count = (n, one, many) => n && `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
-  const done = [count(loosePieces, 'loose piece removed', 'loose pieces removed'), count(collapsed + cut, 'bad face cut out', 'bad faces cut out'), count(turned, 'face turned', 'faces turned'), count(filledHoles, 'hole filled', 'holes filled')].filter(Boolean);
-  return done.length ? done.join(', ') : 'nothing needed fixing';
+  const list = [count(loosePieces, 'loose piece removed', 'loose pieces removed'), count(collapsed + cut, 'bad face removed', 'bad faces removed'), count(turned, 'face turned', 'faces turned'), count(filledHoles, 'hole filled', 'holes filled')].filter(Boolean);
+  const left = [count(largeHoles, 'hole is larger than the size you set', 'holes are larger than the size you set'), count(splitHoles, 'hole runs across two meshes', 'holes run across two meshes'), count(touching, 'edge is shared by touching surfaces', 'edges are shared by touching surfaces')].filter(Boolean);
+  return `${list.join(', ') || (left.length ? 'nothing changed' : 'nothing needed fixing')}${left.length ? `. Left as is: ${left.join(', ')}` : ''}`;
 }

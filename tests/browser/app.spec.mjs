@@ -118,7 +118,7 @@ test('repair closes a damaged model, exports the edit, and undo brings back the 
  const leaky=Buffer.from(geometryGlb([{positions,indices:indices.slice(3)}])),triangles=glb=>{const {json}=parseGlb(glb);return json.accessors[json.meshes[0].primitives[0].indices].count/3;};
  await page.locator('#picker').setInputFiles({name:'leaky.glb',mimeType:'model/gltf-binary',buffer:leaky});await expect(page.locator('#mesh-check')).toContainText('not closed');
  await page.locator('#print-check-btn').click();await expect(page.locator('#status-text')).toContainText('needs a closed mesh');
- await page.locator('#repair-btn').click();await expect(page.locator('#status-text')).toContainText('nothing needed fixing');await expect(page.locator('#mesh-check')).toContainText('3 open edges');
+ await page.locator('#repair-btn').click();await expect(page.locator('#status-text')).toContainText('1 hole is larger than the size you set');await expect(page.locator('#mesh-check')).toContainText('3 open edges');
  await page.locator('#repair-size').fill('100');await page.locator('#repair-btn').click();await expect(page.locator('#status-text')).toContainText('1 hole filled');await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece.');
  const fixed=await downloaded(page,'glb');expect(fixed.name).toBe('leaky-edited.glb');expect(triangles(fixed.bytes)).toBe(12);expect((await validator.validateBytes(new Uint8Array(fixed.bytes))).issues.numErrors).toBe(0);
  await page.locator('#format-select').selectOption('stl');await page.locator('#print-height').fill('50');await page.locator('#print-check-btn').click();await expect(page.locator('#print-check')).toContainText('At 50 × 50 × 50 mm: no overhangs');

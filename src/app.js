@@ -81,28 +81,34 @@ $('print-check-btn').onclick = () => job(async (signal, current) => {
   const scale = Number($('print-scale').value), minWall = Number($('min-wall').value); status('Looking for overhangs and thin walls…'); clearPrintCheck();
   const result = await inMeshWorker('print', meshParts(asset.object), { scale, minWall }, signal);
   if (!current()) return;
+  if (Number($('print-scale').value) !== scale || Number($('min-wall').value) !== minWall) { status('The size changed during the check. Check again.', 'error'); return; }
   printResult = result; $('print-check').textContent = `${describePrint(result)} Change the size under Export, with STL or 3MF chosen.`;
   const found = result.overhangFaces.length || result.thinFaces.length; $('print-show-btn').hidden = !found; if (found) highlight('print');
   status('Print check finished. The sliced preview has the final word.', 'success');
 });
 $('min-wall').oninput = clearPrintCheck;
+// Edited copies share materials and textures with the original, which Undo needs, so only
+// geometry is freed. Three.js uploads the original's again if it is shown.
+const releaseGeometry = root => root.traverse(node => node.geometry?.dispose());
 // The model as opened, kept while edits are in place.
 let original = null;
 async function edit(action, options, describe) {
   await job(async (signal, current) => {
     const source = asset, { parts, apply } = editModel(source.object), result = await inMeshWorker(action, parts, options, signal);
     if (!current() || asset !== source) return;
+    // Without a change, keep the source bytes for export.
+    if (result.report && !['collapsed', 'loosePieces', 'cut', 'turned', 'filledHoles'].some(name => result.report[name])) { status(describe(result), 'success'); return; }
     const triangles = result.parts.reduce((sum, part) => sum + part.materialIds.length, 0); if (!triangles) throw new Error('That would remove the whole model');
     const object = apply(result.parts); original ??= source;
     // Without its source bytes, the GLB export is written from the edited model.
     show({ ...source, object, triangles, sourceBuffer: null, sourceJson: null, edited: true });
-    if (source !== original) disposeObject(source.object);
+    releaseGeometry(source.object);
     status(`${describe(result, triangles)} ${source.triangles.toLocaleString()} → ${triangles.toLocaleString()} triangles.`, 'success');
   });
 }
 $('repair-btn').onclick = () => { status('Repairing the mesh…'); edit('repair', { small: Math.max(0, Number($('repair-size').value) || 0) / 100 }, result => `Repair: ${describeRepair(result.report)}.`); };
 $('reduce-btn').onclick = () => { const target = Number($('reduce-target').value); status('Reducing triangles…'); edit('reduce', { target }, (_, triangles) => triangles > target * 1.01 ? 'Stopped above the target, because going lower would tear texture or material borders.' : 'Reduced.'); };
-$('undo-btn').onclick = () => { if (!original || working || exportBusy) return; const edited = asset.object; show(original); original = null; $('undo-btn').hidden = true; disposeObject(edited); status('Back to the model as opened.', 'success'); };
+$('undo-btn').onclick = () => { if (!original || working || exportBusy) return; const edited = asset.object; show(original); original = null; releaseGeometry(edited); status('Back to the model as opened.', 'success'); };
 async function openFiles(fileList) {
   const files = Array.from(fileList), models = files.filter(f => FORMATS.has(extension(f.name)));
   if (!models.length) { status('No supported model found. Include the model as well as its companion files.', 'error'); return; }
@@ -194,7 +200,7 @@ function modelExtent() {
   return extents.get(mode);
 }
 const millimeters = value => value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
-const tidyVolume = value => Number(value.toPrecision(3)).toLocaleString('en-US');
+const tidyVolume = value => value.toLocaleString('en-US', { maximumSignificantDigits: 3 });
 const tidy = value => String(Number(value.toPrecision(6)));
 function updateSize(from) {
   if (!asset || $('scale-row').hidden || $('size-rows').hidden) return;

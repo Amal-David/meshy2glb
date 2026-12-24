@@ -50,16 +50,16 @@ export class EdgeIndex {
     this.table = new Int32Array(size).fill(-1); this.mask = size - 1;
     this.keys = new Int32Array(Math.max(16, expected) * 2); this.count = 0;
   }
+  slot(a, b) {
+    const { table, keys, mask } = this; let slot = mix(mix(0x2545f491, a), b) & mask;
+    for (let found; (found = table[slot]) >= 0 && (keys[found * 2] !== a || keys[found * 2 + 1] !== b);) slot = (slot + 1) & mask;
+    return slot;
+  }
+  // The id of an edge added before, or -1.
+  find(a, b) { return this.table[a < b ? this.slot(a, b) : this.slot(b, a)]; }
   id(a, b) {
     if (a > b) { const swap = a; a = b; b = swap; }
-    let slot = mix(mix(0x2545f491, a), b) & this.mask;
-    const { table, keys } = this;
-    for (;;) {
-      const found = table[slot];
-      if (found < 0) break;
-      if (keys[found * 2] === a && keys[found * 2 + 1] === b) return found;
-      slot = (slot + 1) & this.mask;
-    }
+    const { table } = this, slot = this.slot(a, b); if (table[slot] >= 0) return table[slot];
     const id = this.count++;
     if (id * 2 + 2 > this.keys.length) { const next = new Int32Array(this.keys.length * 2); next.set(this.keys); this.keys = next; }
     this.keys[id * 2] = a; this.keys[id * 2 + 1] = b; table[slot] = id;
@@ -71,6 +71,9 @@ export class EdgeIndex {
     return id;
   }
 }
+
+// Union-find lookup over a parent array, shortening paths as it goes.
+export const finder = parent => i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
 
 // Three welded vertex ids per triangle. Vertices weld only inside one group.
 export function faceVertexIds(triangles, index = new VertexIndex(triangles.length)) {

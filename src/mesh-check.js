@@ -1,6 +1,6 @@
 // Mesh health before printing. The edge and piece counts are ported from `report`,
 // `shells_of` and `find` in Bob's src/mesh.rt (MIT, see docs/THIRD_PARTY.md).
-import { weldMeshes, EdgeIndex } from './vertex-index.js';
+import { weldMeshes, EdgeIndex, finder } from './vertex-index.js';
 
 // meshes: [{ positions, indices }] in one shared space, as snapshot() returns them.
 // Counts are exact; badEdges and looseFaces stop at drawLimit so drawing them stays possible.
@@ -17,8 +17,7 @@ export function checkMesh(meshes, drawLimit = 500000) {
       edgeOf[at] = edges.id(a, b); edgeOf[at + 1] = edges.id(b, c); edgeOf[at + 2] = edges.id(c, a);
     }
   });
-  const parent = Int32Array.from({ length: joined.length / 3 }, (_, i) => i);
-  const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
+  const parent = Int32Array.from({ length: joined.length / 3 }, (_, i) => i), find = finder(parent);
   // Per edge: how many faces run along it, and how many of those from its lower vertex id.
   const uses = new Uint32Array(edges.count), forward = new Uint32Array(edges.count);
   for (let i = 0; i < faces * 3; i++) {

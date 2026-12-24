@@ -1,9 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { checkMesh } from '../../src/mesh-check.js';
-import { repairMeshes } from '../../src/mesh-repair.js';
+import { repairMeshes, describeRepair } from '../../src/mesh-repair.js';
 import { reduceMeshes } from '../../src/mesh-reduce.js';
 import { checkPrint } from '../../src/print-check.js';
+import { editModel } from '../../src/mesh-edit.js';
+import * as THREE from 'three';
 
 // A closed sphere with a texture seam: the vertices along it are doubled with other UVs.
 function sphere({ rows = 24, columns = 48, radius = 1, center = [0, 0, 0] } = {}) {
@@ -95,4 +97,68 @@ test('thin walls are found the same way in a finely divided mesh', () => {
   const outer = sphere({ rows: 40, columns: 80, radius: 10 }), inner = sphere({ rows: 40, columns: 80, radius: 9.5 }); inner.indices.reverse();
   const shell = checkPrint([outer, inner], { scale: 1, minWall: 0.8 }), thick = checkPrint([outer, inner], { scale: 1, minWall: 0.4 });
   assert.ok(shell.thinArea / shell.area > 0.99); assert.equal(thick.thinArea, 0);
+});
+
+const inverted = part => ({ ...part, indices: part.indices.map((_, i, all) => all[i - i % 3 + 2 - i % 3]) });
+
+test('repair leaves solids that touch along an edge whole', () => {
+  const cubes = [box(1, 1, 1), box(1, 1, 1, [1, 1, 0])], { report, parts } = repairMeshes(cubes);
+  assert.deepEqual(parts.map(part => part.materialIds.length), [12, 12]); assert.equal(report.touching, 1);
+  assert.match(describeRepair(report), /1 edge is shared by touching surfaces/);
+});
+
+test('repair names the holes it leaves', () => {
+  const open = without(box(1, 1, 1), [0, 1]);
+  assert.match(describeRepair(repairMeshes([open]).report), /1 hole is larger than the size you set/);
+  const whole = sphere(), first = Array.from({ length: 600 }, (_, t) => t), rest = Array.from({ length: whole.materialIds.length - 601 }, (_, t) => t + 601);
+  assert.match(describeRepair(repairMeshes([without(whole, [...rest, 600]), without(whole, [...first, 600])], { small: 0.3 }).report), /1 hole runs across two meshes/);
+});
+
+test('repair keeps a hollow hollow, and turns every separate inside-out solid', () => {
+  const hollow = [inverted(sphere({ radius: 0.8 })), sphere({ rows: 12, columns: 24 })];
+  assert.equal(checked(hollow, repairMeshes(hollow).parts).inward, 1);
+  const wrong = [inverted(sphere()), inverted(sphere({ radius: 0.5, center: [3, 0, 0] }))];
+  assert.equal(checked(wrong, repairMeshes(wrong).parts).inward, 0);
+});
+
+test('repair does not turn an open surface, which has no inside', () => {
+  // A roof seen from above, whose first corner is its peak.
+  const roof = { positions: [0,1,0, 1,0,1, 1,0,-1, -1,0,-1, -1,0,1], indices: [0,1,2, 0,2,3, 0,3,4, 0,4,1], materialIds: [0,0,0,0] };
+  assert.deepEqual([...repairMeshes([roof]).parts[0].indices], roof.indices);
+  assert.deepEqual([...repairMeshes([inverted(roof)]).parts[0].indices], inverted(roof).indices);
+});
+
+// The least agreement between a face and the normals at its corners.
+const normalMatch = ({ index, attributes: { position, normal } }) => {
+  const [a, b, c, n] = [0, 1, 2, 3].map(() => new THREE.Vector3()); let least = 1;
+  for (let i = 0; i < (index ?? position).count; i += 3) {
+    const v = [0, 1, 2].map(k => index ? index.getX(i + k) : i + k); a.fromBufferAttribute(position, v[0]); b.fromBufferAttribute(position, v[1]).sub(a); c.fromBufferAttribute(position, v[2]).sub(a); b.cross(c).normalize();
+    for (const corner of v) if (b.length()) least = Math.min(least, n.fromBufferAttribute(normal, corner).dot(b));
+  }
+  return least;
+};
+const repaired = (geometry, material = new THREE.MeshBasicMaterial()) => { const { parts, apply } = editModel(new THREE.Mesh(geometry, material)); return apply(repairMeshes(parts).parts).geometry; };
+
+test('an edit keeps smooth normals smooth, flat ones flat, and reverses those of turned faces', async () => {
+  const ball = new THREE.SphereGeometry(1, 48, 24), smooth = normalMatch(repaired(ball.toNonIndexed())); assert.ok(smooth > 0.9 && smooth < 0.9999);
+  const flat = new THREE.BoxGeometry(1, 1, 1, 8, 8, 8).toNonIndexed(), { parts, apply } = editModel(new THREE.Mesh(flat));
+  assert.ok(normalMatch(apply(await reduceMeshes(parts, 300)).geometry) > 0.9999);
+  const wrong = ball.clone(); wrong.index.array.reverse(); wrong.attributes.normal.array.forEach((v, i, all) => { all[i] = -v; });
+  const turned = repaired(wrong); assert.ok(normalMatch(turned) > 0.9); assert.ok(new THREE.Vector3().fromBufferAttribute(turned.attributes.normal, 100).dot(new THREE.Vector3().fromBufferAttribute(turned.attributes.position, 100)) > 0.9);
+});
+
+test('an edit keeps faces with a hidden material', () => {
+  const geometry = new THREE.BoxGeometry(); geometry.clearGroups(); geometry.addGroup(0, 18, 0); geometry.addGroup(18, 18, 1);
+  const hidden = new THREE.MeshBasicMaterial(); hidden.visible = false;
+  assert.equal(repaired(geometry, [new THREE.MeshBasicMaterial(), hidden]).index.count, 36);
+});
+
+test('reduction takes models with many morph targets', async () => {
+  const geometry = new THREE.SphereGeometry(1, 32, 24); geometry.morphAttributes.position = Array.from({ length: 52 }, () => geometry.attributes.position.clone());
+  const { parts } = editModel(new THREE.Mesh(geometry)); assert.ok((await reduceMeshes(parts, 500))[0].materialIds.length <= 500);
+});
+
+test('a wall that tapers to a thin edge is found on large faces', () => {
+  const wedge = { positions: [0,0,0, 100,0,0, 100,0,40, 0,0,40, 0,20,0, 100,0.2,0, 100,0.2,40, 0,20,40], indices: [0,1,2,0,2,3,4,7,6,4,6,5,0,4,5,0,5,1,3,2,6,3,6,7,0,3,7,0,7,4,1,5,6,1,6,2] };
+  const { thinArea, area } = checkPrint([wedge], { scale: 1, minWall: 0.8 }); assert.ok(thinArea > 0 && thinArea / area < 0.1);
 });
