@@ -38,6 +38,7 @@ Conversion runs in your browser. Models are not uploaded anywhere, and there is 
 - **Export.** GLB, glTF, OBJ, STL, PLY and USDZ. The app shows what each format keeps and drops before you export.
 - **Texture to paint (experimental).** Reduce a textured model to 2–16 colors and export a painted 3MF for PrusaSlicer 2, Bambu Studio or OrcaSlicer.
 - **Print preparation.** Pick your printer (Bambu Lab, Snapmaker or Prusa presets) to cap the colors at what it can load, set the print height in millimeters, check the model against the build volume, and export one body per color for slicers that do not read paint data.
+- **Mesh check.** See whether a model is closed before you print it, and highlight holes, bad edges and loose pieces on the model.
 - **Chrome extension (optional).** Save the visible geometry from a Three.js viewer on a page you are allowed to export from.
 
 ## Quick start
@@ -104,6 +105,22 @@ Pick what to export under **Content**, then a **Format**:
 | Displayed geometry only (static) | The current pose baked into a static GLB, without textures, normals, rigs or animation. GLB only, up to 5,000,000 triangles. |
 
 **Slicers (Bambu Studio, PrusaSlicer, OrcaSlicer).** Meshy stores positions as quantized integers, which strict importers report as a file with no geometry. GLB and glTF exports are now written with standard float geometry to avoid that. For printing, **STL** (geometry only) or a **Painted 3MF** are still the formats slicers handle best.
+
+### Mesh check
+
+Every model is checked when it opens. The result is at the bottom of the **Export** panel:
+
+| Finding | Meaning |
+| --- | --- |
+| Closed | Every edge joins exactly two faces, so the model has a definite inside. |
+| Open edges | Edges with only one face: the rim of a hole. |
+| Edges shared by three or more faces | Surfaces that meet without forming one solid. |
+| Flipped edges | Two neighboring faces that disagree about which side is out. |
+| Separate pieces | Parts that share no corner with each other. Normal for a multi-part model; many tiny ones are usually debris. |
+
+**Show problems** marks the bad edges in red and everything except the largest piece in cyan, including what is hidden behind other surfaces. A closed model also shows its solid volume in cm³ at the chosen print size; where closed pieces overlap, the overlap is counted twice.
+
+The check covers the model as opened, not a painted snapshot, up to 5,000,000 triangles. It only reports: it does not repair the model or change any export, and it does not look at wall thickness or overhangs.
 
 ## Texture to paint (experimental)
 
@@ -267,6 +284,7 @@ src/
   contours.js, surface.js  Splits the mesh along color boundaries
   paint-adapter.js         Three.js and 3MF output for painted models
   print.js                 Printer presets, millimeter sizing, bed placement, per-color bodies
+  mesh-check.js            Finds holes, bad edges and loose pieces
   print-3mf.js             Fast 3MF writer for large models
   vendor/three-mf/         3MF writer from Texture2Paint (MIT)
 extension/                 Chrome extension source
@@ -290,6 +308,7 @@ docs/                      Longer documentation
 - [three.js](https://threejs.org/): rendering, loaders and exporters (MIT)
 - [meshoptimizer](https://github.com/zeux/meshoptimizer): mesh decompression (MIT)
 - [Texture2Paint](https://github.com/EllsworOpan/Texture2Paint): 3MF writer and cleanup reference (MIT)
+- [Bob](https://github.com/Bndrwe/bob): mesh check (MIT)
 - [Oklab](https://bottosson.github.io/posts/oklab/) by Björn Ottosson: color space for palette fitting
 - [youssef02/meshy2glb](https://github.com/youssef02/meshy2glb), [Pouare514/meshy-downloader](https://github.com/Pouare514/meshy-downloader), [MeshySec](https://github.com/imluri/MeshySec) and [meshy-glb-downloader](https://github.com/Shuvam-Banerji-Seal/meshy-glb-downloader): earlier tools and ideas
 

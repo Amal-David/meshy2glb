@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Mesh check.** Each model is checked when it opens for open edges, edges shared by three or more faces, flipped faces and separate pieces. **Show problems** highlights them on the model, and a closed model shows its solid volume at the chosen print size. Exports are unchanged.
+
 ## 0.3.0
 
 ### Added

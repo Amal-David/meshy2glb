@@ -4,7 +4,9 @@ import { FORMATS, extension, importUrl } from './input.js';
 import { loadModel } from './model-loader.js';
 import { workerJob } from './jobs.js';
 import { makePaintInput, paintTransfer, paintedScene } from './paint-adapter.js';
-import { exportModel, download, formatNotes, PAINT_ONLY, fileExtension } from './export.js';
+import { exportModel, download, formatNotes, PAINT_ONLY, fileExtension, GEOMETRY_LIMIT } from './export.js';
+import { snapshot } from './snapshot.js';
+import { describeMesh } from './mesh-check.js';
 import { PRINTERS, MAX_COLORS, printerById, colorLimit, colorAdvice, printSize, fitsBed, fitScale, bounds } from './print.js';
 
 const $ = id => document.getElementById(id);
@@ -36,7 +38,31 @@ function commit(next) {
   $('animation-row').hidden = !next.animations?.length;
   extents.clear(); $('export-content').value = 'original'; $('format-select').value = 'glb'; updateExport();
   status('Model ready. Original source and preview are kept separate.', 'success');
+  runMeshCheck(next);
 }
+// Runs beside the other jobs, so exporting and painting never wait for it.
+let meshCheck = null, checkController = null;
+async function runMeshCheck(source) {
+  checkController?.abort(); const { signal } = checkController = new AbortController();
+  meshCheck = null; showProblems(false); $('problems-btn').hidden = true; $('mesh-check').dataset.kind = ''; $('mesh-check').textContent = 'Mesh check: running…';
+  // Let the new model appear before its triangles are read.
+  await new Promise(resolve => setTimeout(resolve, 50));
+  if (signal.aborted) return;
+  try {
+    const meshes = snapshot(source.object, { maxTriangles: GEOMETRY_LIMIT, limitMessage: `more than ${GEOMETRY_LIMIT.toLocaleString('en-US')} triangles.` }).map(mesh => ({ positions: new Float64Array(mesh.positions), indices: new Uint32Array(mesh.indices) }));
+    const result = await workerJob('./mesh-worker.js', meshes, { signal, transfer: meshes.flatMap(mesh => [mesh.positions.buffer, mesh.indices.buffer]) });
+    if (signal.aborted) return;
+    meshCheck = result; $('mesh-check').textContent = describeMesh(result); $('mesh-check').dataset.kind = result.volume > 0 ? 'success' : 'error';
+    $('problems-btn').hidden = !(result.badEdges.length || result.looseFaces.length); updateSize();
+  } catch (error) { if (!signal.aborted) $('mesh-check').textContent = `Mesh check not available: ${error.message}`; }
+}
+function showProblems(on) { viewer.showProblems(on ? meshCheck : null); $('problems-btn').setAttribute('aria-pressed', String(on)); $('problems-key').hidden = !on; }
+$('problems-btn').onclick = () => {
+  const on = $('problems-btn').getAttribute('aria-pressed') !== 'true';
+  // Problems are located in the original pose.
+  if (on && $('animation').value) { $('animation').value = ''; viewer.loadObject(asset.object); }
+  showProblems(on);
+};
 async function openFiles(fileList) {
   const files = Array.from(fileList), models = files.filter(f => FORMATS.has(extension(f.name)));
   if (!models.length) { status('No supported model found. Include the model as well as its companion files.', 'error'); return; }
@@ -80,7 +106,7 @@ for (const [id, method] of [['exposure','setExposure'], ['environment','setEnvIn
 $('background').onchange = e => viewer?.setBackground(e.target.value);
 for (const [id, method] of [['wireframe','setWireframe'], ['rotate','setAutoRotate']]) $(id).onclick = () => { const on = $(id).getAttribute('aria-pressed') !== 'true'; $(id).setAttribute('aria-pressed', String(on)); viewer?.[method](on); };
 $('reset').onclick = () => viewer?.resetCamera();
-$('animation').onchange = e => { if (asset) { viewer.loadObject(asset.object); viewer.play(e.target.value === '' ? null : asset.animations[Number(e.target.value)]); } };
+$('animation').onchange = e => { if (asset) { if (e.target.value) showProblems(false); viewer.loadObject(asset.object); viewer.play(e.target.value === '' ? null : asset.animations[Number(e.target.value)]); } };
 function paletteInputs() { return [...$('palette').querySelectorAll('input')].map(i => [1,3,5].map(at => parseInt(i.value.slice(at, at + 2), 16) / 255)); }
 async function generatePaint(usePalette = false) {
   if (!asset) return;
@@ -128,6 +154,7 @@ function modelExtent() {
   return extents.get(mode);
 }
 const millimeters = value => value >= 100 ? value.toFixed(0) : value >= 10 ? value.toFixed(1) : value.toFixed(2);
+const tidyVolume = value => Number(value.toPrecision(3)).toLocaleString('en-US');
 const tidy = value => String(Number(value.toPrecision(6)));
 function updateSize(from) {
   if (!asset || $('scale-row').hidden || $('size-rows').hidden) return;
@@ -137,7 +164,7 @@ function updateSize(from) {
   if (from !== 'height' && valid && extent[1] > 0) $('print-height').value = tidy(extent[1] * scale);
   $('fit-btn').hidden = !item || !(extent[1] > 0);
   if (!valid) { $('print-size').textContent = 'Enter a height or a scale above zero.'; return; }
-  const size = printSize(extent, scale), text = `Print size: ${size.map(millimeters).join(' × ')} mm (X × Y × Z).`;
+  const size = printSize(extent, scale), volume = meshCheck?.volume > 0 ? ` Solid volume: ${tidyVolume(meshCheck.volume * scale ** 3 / 1000)} cm³.` : '', text = `Print size: ${size.map(millimeters).join(' × ')} mm (X × Y × Z).${volume}`;
   if (!item) $('print-size').textContent = `${text} Choose a printer under Texture to paint to check the fit.`;
   else if (fitsBed(size, item.bed)) $('print-size').textContent = `${text} Fits ${item.name} (${item.bed.join(' × ')} mm).`;
   else $('print-size').textContent = `${text} Too large for ${item.name} (${item.bed.join(' × ')} mm): the tallest that fits is ${millimeters(extent[1] * fitScale(extent, item.bed))} mm.`;

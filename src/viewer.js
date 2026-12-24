@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { clone } from 'three/addons/utils/SkeletonUtils.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 export function eachMaterial(root, fn) {
   const seen = new Set(); root?.traverse(o => { if (o.material) for (const m of [].concat(o.material)) if (m && !seen.has(m)) { seen.add(m); fn(m); } });
 }
@@ -53,6 +56,24 @@ export class Viewer {
     const distance = radius / Math.sin(fov / 2) * 1.15;
     this.camera.position.copy(center).add(new THREE.Vector3(1, 0.65, 1).normalize().multiplyScalar(distance));
     this.camera.near = radius / 1000; this.camera.far = distance + radius * 100; this.camera.updateProjectionMatrix(); this.controls.target.copy(center); this.controls.update(); this.dirty = true;
+  }
+  // Draws checkMesh() findings over the model, hidden ones included; null removes them.
+  showProblems(check) {
+    if (this.problems) { this.scene.remove(this.problems); disposeObject(this.problems); this.problems = null; }
+    if (check) {
+      this.problems = new THREE.Group();
+      const add = (object, order) => { object.renderOrder = order; object.frustumCulled = false; this.problems.add(object); };
+      const style = { transparent: true, depthTest: false, toneMapped: false };
+      if (check.looseFaces.length) {
+        const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(check.looseFaces, 3)), loose = { ...style, color: 0x3ee6ff };
+        add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ ...loose, side: THREE.DoubleSide })), 1);
+        // Loose pieces are often smaller than a pixel; points keep a fixed size on screen.
+        add(new THREE.Points(geometry, new THREE.PointsMaterial({ ...loose, size: 6, sizeAttenuation: false })), 1);
+      }
+      if (check.badEdges.length) add(new LineSegments2(new LineSegmentsGeometry().setPositions(check.badEdges), new LineMaterial({ ...style, color: 0xff3b5c, linewidth: 3 })), 2);
+      this.scene.add(this.problems);
+    }
+    this.dirty = true;
   }
   setWireframe(on) { this.wireframe = on; eachMaterial(this.currentModel, m => m.wireframe = on); this.dirty = true; }
   setEnvIntensity(v) { this.envIntensity = v; eachMaterial(this.currentModel, m => m.envMapIntensity = v); this.dirty = true; }

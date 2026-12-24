@@ -100,3 +100,16 @@ test('printer preset caps colors, sizes the print in millimeters and exports one
  await page.locator('#export-content').selectOption('painted');await page.locator('#format-select').selectOption('3mf-parts');await page.screenshot({path:'test-results/print-workflow.png',fullPage:true});
  await page.reload();await expect(page.locator('#printer')).toHaveValue('bambu-a1-mini');
 });
+test('mesh check reports damage, highlights it on request and leaves exports alone',async({page})=>{
+ const positions=[0,0,0,1,0,0,1,1,0,0,1,0,0,0,1,1,0,1,1,1,1,0,1,1],indices=[0,2,1,0,3,2,4,5,6,4,6,7,0,1,5,0,5,4,1,2,6,1,6,5,2,3,7,2,7,6,3,0,4,3,4,7];
+ const open=async(name,mesh)=>{const buffer=Buffer.from(geometryGlb([mesh]));await page.locator('#picker').setInputFiles({name,mimeType:'model/gltf-binary',buffer});await expect(page.locator('#model-info')).toContainText(name);return buffer;};
+ const view=()=>page.locator('#viewport canvas').screenshot();
+ const leaky=await open('leaky.glb',{positions,indices:indices.slice(3)});await expect(page.locator('#mesh-check')).toContainText('not closed. 3 open edges, 1 piece');
+ const before=await view();await page.locator('#problems-btn').click();await expect(page.locator('#problems-key')).toBeVisible();await expect.poll(async()=>(await view()).equals(before)).toBe(false);
+ expect((await downloaded(page,'glb')).bytes.equals(leaky)).toBe(true);
+ await page.locator('#format-select').selectOption('stl');await page.locator('#print-height').fill('100');await expect(page.locator('#print-size')).not.toContainText('volume');
+ await page.locator('#problems-btn').click();await expect.poll(async()=>(await view()).equals(before)).toBe(true);
+ await page.locator('#problems-btn').click();await open('sound.glb',{positions,indices});await expect(page.locator('#mesh-check')).toContainText('closed, 1 piece.');
+ await expect(page.locator('#problems-btn')).toBeHidden();await expect(page.locator('#problems-key')).toBeHidden();
+ await page.locator('#format-select').selectOption('stl');await page.locator('#print-height').fill('100');await expect(page.locator('#print-size')).toContainText('Solid volume: 1,000 cm³');
+});
