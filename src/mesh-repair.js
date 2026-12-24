@@ -1,24 +1,26 @@
 // Closes damaged meshes: drops collapsed and repeated faces and small loose pieces, cuts
 // out faces around edges shared by three or more, turns faces to agree with their
 // neighbors, and fills small holes. Filled faces reuse the vertices around the hole.
-import { VertexIndex, EdgeIndex } from './vertex-index.js';
+import { weldMeshes, EdgeIndex } from './vertex-index.js';
 
 const ROUNDS = 12;
+export const REPAIR_LIMIT = 1500000;
 
 // parts: [{ positions, indices, materialIds }] in one shared space. small: the size, as a
 // share of the model's diagonal, up to which loose pieces go and holes are filled.
 export function repairMeshes(parts, { small = 0.02, keepLoose = false } = {}) {
-  const total = parts.reduce((sum, part) => sum + part.materialIds.length, 0), vertices = new VertexIndex(Math.ceil(total / 2));
+  const total = parts.reduce((sum, part) => sum + part.materialIds.length, 0);
+  if (total > REPAIR_LIMIT) throw new Error(`Repair takes up to ${REPAIR_LIMIT.toLocaleString('en-US')} triangles; reduce the model first`);
+  const { ids, positions: joined } = weldMeshes(parts);
   // Per face: welded vertex ids, the part and its own vertices, and the material.
   let faces = []; const key = new Map(), report = { collapsed: 0, loosePieces: 0, looseFaces: 0, cut: 0, turned: 0, filledHoles: 0, addedFaces: 0 };
-  parts.forEach(({ positions: p, indices, materialIds }, part) => {
-    const known = new Int32Array(p.length / 3).fill(-1), vertex = i => known[i] < 0 ? known[i] = vertices.id(0, p[i * 3], p[i * 3 + 1], p[i * 3 + 2]) : known[i];
+  parts.forEach(({ indices, materialIds }, part) => {
     for (let t = 0; t < materialIds.length; t++) {
       const source = [indices[t * 3], indices[t * 3 + 1], indices[t * 3 + 2]];
-      faces.push({ v: source.map(vertex), source, part, material: materialIds[t], alive: true });
+      faces.push({ v: source.map(i => ids[part][i]), source, part, material: materialIds[t], alive: true });
     }
   });
-  const at = (v, k) => vertices.keys[v * 4 + 1 + k], count = vertices.count;
+  const at = (v, k) => joined[v * 3 + k], count = joined.length / 3;
   const extent = ids => { let sum = 0; for (let k = 0; k < 3; k++) { let low = Infinity, high = -Infinity; for (const v of ids) { const x = at(v, k); if (x < low) low = x; if (x > high) high = x; } sum += (high - low) ** 2; } return Math.sqrt(sum); };
   const limit = small * extent({ *[Symbol.iterator]() { for (let v = 0; v < count; v++) yield v; } });
   const sweep = () => { faces = faces.filter(face => face.alive); };
@@ -131,4 +133,10 @@ export function repairMeshes(parts, { small = 0.02, keepLoose = false } = {}) {
   const results = parts.map(() => ({ indices: [], materialIds: [] }));
   for (const face of faces) { const out = results[face.part]; out.indices.push(...face.source); out.materialIds.push(face.material); }
   return { report, parts: results.map(({ indices, materialIds }) => ({ indices: Uint32Array.from(indices), materialIds: Uint16Array.from(materialIds) })) };
+}
+
+export function describeRepair({ collapsed, loosePieces, cut, turned, filledHoles }) {
+  const count = (n, one, many) => n && `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
+  const done = [count(loosePieces, 'loose piece removed', 'loose pieces removed'), count(collapsed + cut, 'bad face cut out', 'bad faces cut out'), count(turned, 'face turned', 'faces turned'), count(filledHoles, 'hole filled', 'holes filled')].filter(Boolean);
+  return done.length ? done.join(', ') : 'nothing needed fixing';
 }

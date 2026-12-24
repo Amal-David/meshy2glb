@@ -36,10 +36,13 @@ SOFTWARE.
 
 **Meshoptimizer.** The decoder imported through Three.js, and the pre-existing vendored historical test decoder, are from [meshoptimizer](https://github.com/zeux/meshoptimizer), MIT, Arseny Kapoulkine. Existing notices are retained.
 
+**Meshoptimizer simplifier.** `src/vendor/meshoptimizer/meshopt_simplifier.js` is the unmodified file from the npm package `meshoptimizer` 1.3.0 (MIT, copyright Arseny Kapoulkine), with its `LICENSE.md` beside it.
+
 ## Ideas, interoperability references, and independent implementation
 
 - [Björn Ottosson's Oklab](https://bottosson.github.io/posts/oklab/): color-space equations and matrices, not a new color space invented here.
 - [Asset Lens](https://github.com/Amal-David/asset-capture): the user's companion asset-inspection tool. Linked, not duplicated.
+- [Sculta](https://github.com/wrong-nebula/sculta) (GPL-3.0): the idea of checking overhangs and wall thickness before printing. No code or data is used; `src/print-check.js` is an independent implementation.
 - [MeshySec](https://github.com/imluri/MeshySec): inspiration for explicit geometry export from a displayed model. Our bounded discovery, selection and writer implementation is independent; it is not a copy of the extension.
 - [meshy-glb-downloader](https://github.com/Shuvam-Banerji-Seal/meshy-glb-downloader): observed public-task response structure and URL-input workflow. Its server, Python implementation and proprietary Meshy WASM are not included.
 - [youssef02/meshy2glb](https://github.com/youssef02/meshy2glb) and [Pouare514/meshy-downloader](https://github.com/Pouare514/meshy-downloader): historical inspiration and reverse-engineering ecosystem already credited by the original project.

@@ -57,21 +57,21 @@ export class Viewer {
     this.camera.position.copy(center).add(new THREE.Vector3(1, 0.65, 1).normalize().multiplyScalar(distance));
     this.camera.near = radius / 1000; this.camera.far = distance + radius * 100; this.camera.updateProjectionMatrix(); this.controls.target.copy(center); this.controls.update(); this.dirty = true;
   }
-  // Draws checkMesh() findings over the model, hidden ones included; null removes them.
-  showProblems(check) {
-    if (this.problems) { this.scene.remove(this.problems); disposeObject(this.problems); this.problems = null; }
-    if (check) {
-      this.problems = new THREE.Group();
-      const add = (object, order) => { object.renderOrder = order; object.frustumCulled = false; this.problems.add(object); };
-      const style = { transparent: true, depthTest: false, toneMapped: false };
-      if (check.looseFaces.length) {
-        const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(check.looseFaces, 3)), loose = { ...style, color: 0x3ee6ff };
-        add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ ...loose, side: THREE.DoubleSide })), 1);
-        // Loose pieces are often smaller than a pixel; points keep a fixed size on screen.
-        add(new THREE.Points(geometry, new THREE.PointsMaterial({ ...loose, size: 6, sizeAttenuation: false })), 1);
-      }
-      if (check.badEdges.length) add(new LineSegments2(new LineSegmentsGeometry().setPositions(check.badEdges), new LineMaterial({ ...style, color: 0xff3b5c, linewidth: 3 })), 2);
-      this.scene.add(this.problems);
+  // Draws findings over the model: [{ edges | faces, color, through, dots }], or null for none.
+  // through: also show parts behind the model. dots: keep tiny faces visible at any zoom.
+  highlight(layers) {
+    if (this.marks) { this.scene.remove(this.marks); disposeObject(this.marks); this.marks = null; }
+    if (layers) {
+      this.marks = new THREE.Group();
+      layers.forEach(({ edges, faces, color, through, dots }, order) => {
+        const add = object => { object.renderOrder = order + 1; object.frustumCulled = false; this.marks.add(object); }, style = { color, transparent: true, depthTest: !through, toneMapped: false };
+        if (edges?.length) add(new LineSegments2(new LineSegmentsGeometry().setPositions(edges), new LineMaterial({ ...style, linewidth: 3 })));
+        if (!faces?.length) return;
+        const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(faces, 3));
+        add(new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ ...style, side: THREE.DoubleSide, polygonOffset: !through, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })));
+        if (dots) add(new THREE.Points(geometry, new THREE.PointsMaterial({ ...style, size: 6, sizeAttenuation: false })));
+      });
+      this.scene.add(this.marks);
     }
     this.dirty = true;
   }

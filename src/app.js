@@ -4,8 +4,10 @@ import { FORMATS, extension, importUrl } from './input.js';
 import { loadModel } from './model-loader.js';
 import { workerJob } from './jobs.js';
 import { makePaintInput, paintTransfer, paintedScene } from './paint-adapter.js';
-import { exportModel, download, formatNotes, PAINT_ONLY, fileExtension, GEOMETRY_LIMIT } from './export.js';
-import { snapshot } from './snapshot.js';
+import { exportModel, download, formatNotes, PAINT_ONLY, fileExtension } from './export.js';
+import { editModel, meshParts } from './mesh-edit.js';
+import { describeRepair } from './mesh-repair.js';
+import { describePrint } from './print-check.js';
 import { describeMesh } from './mesh-check.js';
 import { PRINTERS, MAX_COLORS, printerById, colorLimit, colorAdvice, printSize, fitsBed, fitScale, bounds } from './print.js';
 
@@ -15,7 +17,8 @@ function status(message, kind = '') { $('status-text').textContent = message; $(
 try { viewer = new Viewer({ container: $('viewport') }); }
 catch { status('WebGL could not start. Try a browser with hardware acceleration enabled.', 'error'); }
 function busy(value) {
-  working = value; $('cancel-btn').hidden = !value; $('download-btn').disabled = value || exportBusy; $('paint-btn').disabled = value || exportBusy; $('repaint-btn').disabled = value || exportBusy;
+  working = value; $('cancel-btn').hidden = !value;
+  for (const id of ['download-btn', 'paint-btn', 'repaint-btn', 'repair-btn', 'reduce-btn', 'print-check-btn', 'undo-btn']) $(id).disabled = value || exportBusy;
 }
 async function job(action) {
   if (!viewer) return;
@@ -27,42 +30,79 @@ async function job(action) {
 }
 function cleanPaint() { if (paintRoot) disposeObject(paintRoot); painted = null; paintRoot = null; $('palette').replaceChildren(); $('paint-report').textContent = ''; $('repaint-btn').hidden = true; $('original-btn').disabled = true; $('export-content').options[1].disabled = true; }
 function commit(next) {
-  viewer.loadObject(next.object);
-  if (asset) { asset.resources.dispose(); disposeObject(asset.object); }
-  cleanPaint(); asset = next;
+  const previous = [asset, original].filter(Boolean); original = null; show(next);
+  for (const item of previous) { item.resources.dispose(); disposeObject(item.object); }
+  status('Model ready. Original source and preview are kept separate.', 'success');
+}
+function show(next) {
+  viewer.loadObject(next.object); cleanPaint(); asset = next;
   $('empty').hidden = true;
-  for (const id of ['view-tools', 'paint-tools', 'export-tools']) $(id).hidden = false;
-  $('model-info').textContent = `${next.name} · ${next.type.toUpperCase()} · ${next.triangles.toLocaleString()} triangles`;
+  for (const id of ['view-tools', 'mesh-tools', 'paint-tools', 'export-tools']) $(id).hidden = false;
+  $('undo-btn').hidden = !next.edited; $('export-content').options[0].text = next.edited ? 'Edited model' : 'Original asset';
+  $('model-info').textContent = `${next.name} · ${next.type.toUpperCase()} · ${next.triangles.toLocaleString()} triangles${next.edited ? ' · edited' : ''}`;
   $('animation').replaceChildren(new Option('Stopped', ''));
   (next.animations ?? []).forEach((c, i) => $('animation').add(new Option(`${c.name || `Clip ${i + 1}`} · ${c.duration.toFixed(1)} s`, String(i))));
   $('animation-row').hidden = !next.animations?.length;
   extents.clear(); $('export-content').value = 'original'; $('format-select').value = 'glb'; updateExport();
-  status('Model ready. Original source and preview are kept separate.', 'success');
   runMeshCheck(next);
 }
 // Runs beside the other jobs, so exporting and painting never wait for it.
-let meshCheck = null, checkController = null;
+let meshCheck = null, printResult = null, checkController = null;
+const inMeshWorker = (action, parts, options, signal) => workerJob('./mesh-worker.js', { action, parts, options }, { signal, transfer: parts.flatMap(part => Object.values(part).filter(ArrayBuffer.isView).map(view => view.buffer)) });
 async function runMeshCheck(source) {
   checkController?.abort(); const { signal } = checkController = new AbortController();
-  meshCheck = null; showProblems(false); $('problems-btn').hidden = true; $('mesh-check').dataset.kind = ''; $('mesh-check').textContent = 'Mesh check: running…';
+  meshCheck = null; clearPrintCheck(); highlight(null); $('problems-btn').hidden = true; $('mesh-check').dataset.kind = ''; $('mesh-check').textContent = 'Mesh check: running…';
   // Let the new model appear before its triangles are read.
   await new Promise(resolve => setTimeout(resolve, 50));
   if (signal.aborted) return;
   try {
-    const meshes = snapshot(source.object, { maxTriangles: GEOMETRY_LIMIT, limitMessage: `more than ${GEOMETRY_LIMIT.toLocaleString('en-US')} triangles.` }).map(mesh => ({ positions: new Float64Array(mesh.positions), indices: new Uint32Array(mesh.indices) }));
-    const result = await workerJob('./mesh-worker.js', meshes, { signal, transfer: meshes.flatMap(mesh => [mesh.positions.buffer, mesh.indices.buffer]) });
+    const result = await inMeshWorker('check', meshParts(source.object), undefined, signal);
     if (signal.aborted) return;
     meshCheck = result; $('mesh-check').textContent = describeMesh(result); $('mesh-check').dataset.kind = result.volume > 0 ? 'success' : 'error';
     $('problems-btn').hidden = !(result.badEdges.length || result.looseFaces.length); $('problems-partial').hidden = !result.partial; updateSize();
   } catch (error) { if (!signal.aborted) $('mesh-check').textContent = `Mesh check not available: ${error.message}`; }
 }
-function showProblems(on) { viewer.showProblems(on ? meshCheck : null); $('problems-btn').setAttribute('aria-pressed', String(on)); $('problems-key').hidden = !on; }
-$('problems-btn').onclick = () => {
-  const on = $('problems-btn').getAttribute('aria-pressed') !== 'true';
-  // Problems are located in the original pose.
-  if (on && $('animation').value) { $('animation').value = ''; viewer.loadObject(asset.object); }
-  showProblems(on);
-};
+// One set of highlights at a time: 'mesh', 'print' or null.
+function highlight(which) {
+  viewer.highlight(which === 'mesh' ? [{ faces: meshCheck.looseFaces, color: 0x3ee6ff, through: true, dots: true }, { edges: meshCheck.badEdges, color: 0xff3b5c, through: true }]
+    : which === 'print' ? [{ faces: printResult.overhangFaces, color: 0xffd23e }, { faces: printResult.thinFaces, color: 0xff6fe0, dots: true }] : null);
+  // Both are located in the original pose.
+  if (which && $('animation').value) { $('animation').value = ''; viewer.loadObject(asset.object); }
+  for (const [name, button, key] of [['mesh', 'problems-btn', 'problems-key'], ['print', 'print-show-btn', 'print-key']]) { $(button).setAttribute('aria-pressed', String(which === name)); $(key).hidden = which !== name; }
+}
+for (const [name, button] of [['mesh', 'problems-btn'], ['print', 'print-show-btn']]) $(button).onclick = () => highlight($(button).getAttribute('aria-pressed') === 'true' ? null : name);
+function clearPrintCheck() {
+  if ($('print-show-btn').getAttribute('aria-pressed') === 'true') highlight(null);
+  printResult = null; $('print-check').textContent = ''; $('print-show-btn').hidden = true;
+}
+$('print-check-btn').onclick = () => job(async (signal, current) => {
+  if (!meshCheck) throw new Error('Wait for the mesh check to finish');
+  if (!meshCheck.closed || meshCheck.inward === meshCheck.pieces) throw new Error('This check needs a closed mesh, to know which side is inside. Repair the mesh first.');
+  const scale = Number($('print-scale').value), minWall = Number($('min-wall').value); status('Looking for overhangs and thin walls…'); clearPrintCheck();
+  const result = await inMeshWorker('print', meshParts(asset.object), { scale, minWall }, signal);
+  if (!current()) return;
+  printResult = result; $('print-check').textContent = `${describePrint(result)} Change the size under Export, with STL or 3MF chosen.`;
+  const found = result.overhangFaces.length || result.thinFaces.length; $('print-show-btn').hidden = !found; if (found) highlight('print');
+  status('Print check finished. The sliced preview has the final word.', 'success');
+});
+$('min-wall').oninput = clearPrintCheck;
+// The model as opened, kept while edits are in place.
+let original = null;
+async function edit(action, options, describe) {
+  await job(async (signal, current) => {
+    const source = asset, { parts, apply } = editModel(source.object), result = await inMeshWorker(action, parts, options, signal);
+    if (!current() || asset !== source) return;
+    const triangles = result.parts.reduce((sum, part) => sum + part.materialIds.length, 0); if (!triangles) throw new Error('That would remove the whole model');
+    const object = apply(result.parts); original ??= source;
+    // Without its source bytes, the GLB export is written from the edited model.
+    show({ ...source, object, triangles, sourceBuffer: null, sourceJson: null, edited: true });
+    if (source !== original) disposeObject(source.object);
+    status(`${describe(result, triangles)} ${source.triangles.toLocaleString()} → ${triangles.toLocaleString()} triangles.`, 'success');
+  });
+}
+$('repair-btn').onclick = () => { status('Repairing the mesh…'); edit('repair', { small: Math.max(0, Number($('repair-size').value) || 0) / 100 }, result => `Repair: ${describeRepair(result.report)}.`); };
+$('reduce-btn').onclick = () => { const target = Number($('reduce-target').value); status('Reducing triangles…'); edit('reduce', { target }, (_, triangles) => triangles > target * 1.01 ? 'Stopped above the target, because going lower would tear texture or material borders.' : 'Reduced.'); };
+$('undo-btn').onclick = () => { if (!original || working || exportBusy) return; const edited = asset.object; show(original); original = null; $('undo-btn').hidden = true; disposeObject(edited); status('Back to the model as opened.', 'success'); };
 async function openFiles(fileList) {
   const files = Array.from(fileList), models = files.filter(f => FORMATS.has(extension(f.name)));
   if (!models.length) { status('No supported model found. Include the model as well as its companion files.', 'error'); return; }
@@ -106,7 +146,7 @@ for (const [id, method] of [['exposure','setExposure'], ['environment','setEnvIn
 $('background').onchange = e => viewer?.setBackground(e.target.value);
 for (const [id, method] of [['wireframe','setWireframe'], ['rotate','setAutoRotate']]) $(id).onclick = () => { const on = $(id).getAttribute('aria-pressed') !== 'true'; $(id).setAttribute('aria-pressed', String(on)); viewer?.[method](on); };
 $('reset').onclick = () => viewer?.resetCamera();
-$('animation').onchange = e => { if (asset) { if (e.target.value) showProblems(false); viewer.loadObject(asset.object); viewer.play(e.target.value === '' ? null : asset.animations[Number(e.target.value)]); } };
+$('animation').onchange = e => { if (asset) { if (e.target.value) highlight(null); viewer.loadObject(asset.object); viewer.play(e.target.value === '' ? null : asset.animations[Number(e.target.value)]); } };
 function paletteInputs() { return [...$('palette').querySelectorAll('input')].map(i => [1,3,5].map(at => parseInt(i.value.slice(at, at + 2), 16) / 255)); }
 async function generatePaint(usePalette = false) {
   if (!asset) return;
@@ -161,6 +201,7 @@ function updateSize(from) {
   const extent = modelExtent(), item = printer();
   if (from === 'height' && extent[1] > 0 && Number($('print-height').value) > 0) $('print-scale').value = tidy(Number($('print-height').value) / extent[1]);
   const scale = Number($('print-scale').value), valid = Number.isFinite(scale) && scale > 0;
+  if (from) clearPrintCheck();
   if (from !== 'height' && valid && extent[1] > 0) $('print-height').value = tidy(extent[1] * scale);
   $('fit-btn').hidden = !item || !(extent[1] > 0);
   if (!valid) { $('print-size').textContent = 'Enter a height or a scale above zero.'; return; }
@@ -177,7 +218,7 @@ function updateExport() {
   $('scale-row').hidden = !(paintOnly || format === 'stl');
   $('slicer-row').hidden = format === 'stl' || format === 'stl-parts'; $('print-ready-row').hidden = format !== 'stl'; $('depth-row').hidden = format !== '3mf-parts' && format !== 'stl-parts';
   $('size-rows').hidden = format === 'stl' && !$('print-ready').checked;
-  $('export-note').textContent = mode === 'geometry' ? 'Visible displayed geometry at the current pose, baked into world space as plain float positions. GLB only, up to 5,000,000 triangles; textures, normals, rigs and animation are not retained.' : formatNotes[format];
+  $('export-note').textContent = mode === 'geometry' ? 'Visible displayed geometry at the current pose, baked into world space as plain float positions. GLB only, up to 5,000,000 triangles; textures, normals, rigs and animation are not retained.' : (asset?.edited && mode === 'original' ? 'Includes your edits. ' : '') + (asset?.edited && format === 'glb' && mode === 'original' ? 'Written from the edited model, with supported scene data and clips.' : formatNotes[format]);
   for (const option of $('format-select').options) option.disabled = (mode === 'geometry' && option.value !== 'glb') || (PAINT_ONLY.has(option.value) && mode !== 'painted');
   if ($('format-select').selectedOptions[0]?.disabled) { $('format-select').value = 'glb'; updateExport(); return; }
   updateSize();
@@ -186,13 +227,13 @@ $('export-content').onchange = () => { if ($('export-content').value === 'painte
 $('format-select').onchange = updateExport;
 $('download-btn').onclick = async () => {
   if (!asset || working || exportBusy) return;
-  exportBusy = true; $('download-btn').disabled = true; $('paint-btn').disabled = true;
+  exportBusy = true; busy(false);
   const source = asset, format = $('format-select').value, mode = $('export-content').value;
   const name = source.name.replace(/\.[^.]*$/, '').split(/[\\/]/).pop().replace(/[\x00-\x1f<>:"|?*]/g, '_') || 'model';
   try {
     status(`Exporting ${mode} as ${format.toUpperCase()}…`);
     const payload = await exportModel(source, { format, mode, painted, paintedRoot: paintRoot, geometryRoot: viewer.currentModel, scale: Number($('print-scale').value), slicer: $('slicer-target').value, bed: printer()?.bed, depthMm: Number($('color-depth').value), printReady: $('print-ready').checked });
-    const file = `${name}${mode === 'original' ? '' : '-' + mode}${format.endsWith('-parts') ? '-parts' : ''}.${fileExtension(format)}`;
+    const file = `${name}${mode !== 'original' ? '-' + mode : source.edited ? '-edited' : ''}${format.endsWith('-parts') ? '-parts' : ''}.${fileExtension(format)}`;
     download(payload, file);
     status(`Export generated: ${file}. Review the stated format limitations.`, 'success');
   } catch (e) { status(e.message, 'error'); }

@@ -66,3 +66,9 @@ export function checkPrint(meshes, { scale, minWall, drawLimit = 500000 }) {
   const draw = list => { const out = new Float32Array(list.length * 9); list.forEach((t, i) => out.set(corners.subarray(t * 9, t * 9 + 9), i * 9)); return out; };
   return { ...found, size: [box.extent[0] * scale, box.extent[2] * scale, box.extent[1] * scale], minWall, overhangFaces: draw(overhang), thinFaces: draw(thin), partial: overhang.length === drawLimit || thin.length === drawLimit };
 }
+
+export function describePrint({ size, area, overhangArea, thinArea, minWall }) {
+  const at = `At ${size.map(v => v.toFixed(v < 10 ? 1 : 0)).join(' × ')} mm`, amount = value => `${value < 0.1 ? 'under 0.1' : value.toFixed(1)} cm² (${value / area < 0.01 ? 'under 1' : Math.round(value / area * 100)}% of the surface)`;
+  const found = [overhangArea && `${amount(overhangArea)} overhangs by more than 45° and may need support`, thinArea && `${amount(thinArea)} belongs to walls thinner than ${minWall} mm`].filter(Boolean);
+  return `${at}: ${found.length ? found.join('; ') : `no overhangs past 45° and no walls thinner than ${minWall} mm`}.`;
+}

@@ -21,6 +21,12 @@ test('a solid split into one mesh per material, with unshared corners, is still 
   assert.deepEqual(summary(checkMesh([soup(faces.slice(0, 5)), soup(faces.slice(5))])), sound);
 });
 
+test('corners apart by rounding join; corners apart by a visible gap do not', () => {
+  const split = gap => { const mesh = cube(0, faces.slice(0, 2)), rest = cube(0, faces.slice(2)); mesh.positions = mesh.positions.map(v => v + gap); return checkMesh([mesh, rest]); };
+  for (const gap of [1e-16, -1e-16, 5e-7, -5e-7]) assert.deepEqual(summary(split(gap)), sound);
+  assert.equal(split(1e-4).openEdges, 8);
+});
+
 test('a hole is reported with the edges around it and no volume', () => {
   const result = checkMesh([cube(0, faces.slice(1))]);
   assert.deepEqual(summary(result), { ...sound, closed: false, openEdges: 3 });

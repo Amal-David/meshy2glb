@@ -1,26 +1,23 @@
 // Mesh health before printing. The edge and piece counts are ported from `report`,
 // `shells_of` and `find` in Bob's src/mesh.rt (MIT, see docs/THIRD_PARTY.md).
-import { VertexIndex, EdgeIndex } from './vertex-index.js';
+import { weldMeshes, EdgeIndex } from './vertex-index.js';
 
 // meshes: [{ positions, indices }] in one shared space, as snapshot() returns them.
-// Corners at the same position join even across meshes: loaders split a solid into
-// one mesh per material, and an STL holds nothing but positions.
 // Counts are exact; badEdges and looseFaces stop at drawLimit so drawing them stays possible.
 export function checkMesh(meshes, drawLimit = 500000) {
   const total = meshes.reduce((sum, mesh) => sum + mesh.indices.length / 3, 0);
-  const vertices = new VertexIndex(Math.ceil(total / 2)), edges = new EdgeIndex(Math.ceil(total * 1.5));
+  const welded = weldMeshes(meshes), joined = welded.positions, edges = new EdgeIndex(Math.ceil(total * 1.5));
   const ids = new Int32Array(total * 3), edgeOf = new Int32Array(total * 3); let faces = 0;
-  for (const { positions: p, indices } of meshes) {
-    const known = new Int32Array(p.length / 3).fill(-1);
-    const vertex = i => known[i] < 0 ? known[i] = vertices.id(0, p[i * 3], p[i * 3 + 1], p[i * 3 + 2]) : known[i];
+  meshes.forEach(({ indices }, mesh) => {
+    const vertex = welded.ids[mesh];
     for (let i = 0; i < indices.length; i += 3) {
-      const a = vertex(indices[i]), b = vertex(indices[i + 1]), c = vertex(indices[i + 2]);
+      const a = vertex[indices[i]], b = vertex[indices[i + 1]], c = vertex[indices[i + 2]];
       if (a === b || b === c || c === a) continue;
       const at = faces++ * 3; ids[at] = a; ids[at + 1] = b; ids[at + 2] = c;
       edgeOf[at] = edges.id(a, b); edgeOf[at + 1] = edges.id(b, c); edgeOf[at + 2] = edges.id(c, a);
     }
-  }
-  const parent = Int32Array.from({ length: vertices.count }, (_, i) => i);
+  });
+  const parent = Int32Array.from({ length: joined.length / 3 }, (_, i) => i);
   const find = i => { while (parent[i] !== i) { parent[i] = parent[parent[i]]; i = parent[i]; } return i; };
   // Per edge: how many faces run along it, and how many of those from its lower vertex id.
   const uses = new Uint32Array(edges.count), forward = new Uint32Array(edges.count);
@@ -29,7 +26,7 @@ export function checkMesh(meshes, drawLimit = 500000) {
     uses[edgeOf[i]]++; if (a < b) forward[edgeOf[i]]++;
     parent[find(a)] = find(b);
   }
-  const point = (out, at, id) => { for (let k = 0; k < 3; k++) out[at + k] = vertices.keys[id * 4 + 1 + k]; };
+  const point = (out, at, id) => { for (let k = 0; k < 3; k++) out[at + k] = joined[id * 3 + k]; };
 
   let openEdges = 0, sharedEdges = 0, flippedEdges = 0; const bad = [];
   for (let e = 0; e < edges.count; e++) {
@@ -47,12 +44,12 @@ export function checkMesh(meshes, drawLimit = 500000) {
 
   // An open or inconsistently wound surface has no defined inside. Each piece is measured from
   // its first corner, which keeps precision far from the origin; a negative one faces inward.
-  const { keys } = vertices, solid = new Map();
+  const solid = new Map();
   const badCount = openEdges + sharedEdges + flippedEdges, closed = faces > 0 && !badCount;
   if (closed) for (let i = 0; i < faces * 3; i += 3) {
-    const root = find(ids[i]); let piece = solid.get(root); if (!piece) solid.set(root, piece = { from: ids[i] * 4 + 1, volume: 0 });
-    const a = ids[i] * 4 + 1, b = ids[i + 1] * 4 + 1, c = ids[i + 2] * 4 + 1, [ox, oy, oz] = [keys[piece.from], keys[piece.from + 1], keys[piece.from + 2]];
-    const ax = keys[a] - ox, ay = keys[a + 1] - oy, az = keys[a + 2] - oz, bx = keys[b] - ox, by = keys[b + 1] - oy, bz = keys[b + 2] - oz, cx = keys[c] - ox, cy = keys[c + 1] - oy, cz = keys[c + 2] - oz;
+    const root = find(ids[i]); let piece = solid.get(root); if (!piece) solid.set(root, piece = { from: ids[i] * 3, volume: 0 });
+    const a = ids[i] * 3, b = ids[i + 1] * 3, c = ids[i + 2] * 3, [ox, oy, oz] = [joined[piece.from], joined[piece.from + 1], joined[piece.from + 2]];
+    const ax = joined[a] - ox, ay = joined[a + 1] - oy, az = joined[a + 2] - oz, bx = joined[b] - ox, by = joined[b + 1] - oy, bz = joined[b + 2] - oz, cx = joined[c] - ox, cy = joined[c + 1] - oy, cz = joined[c + 2] - oz;
     piece.volume += (ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx)) / 6;
   }
   let volume = closed ? 0 : null, inward = 0;
