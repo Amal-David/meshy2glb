@@ -14,7 +14,7 @@ import { unzipSync } from '../../src/vendor/three-mf/chunk-5WIV2BUJ.js';
 
 const solid = (geometry, material = new THREE.MeshStandardMaterial()) => { const root = new THREE.Group(), mesh = new THREE.Mesh(geometry, material); mesh.name = 'part'; root.add(mesh); return root; };
 const near = (a, b, tolerance) => assert.ok(Math.abs(a - b) <= tolerance, `${a} is not ${b}`);
-const cut = (root, height) => { const { parts, apply } = editModel(root), { parts: results, plane, contact } = flattenBase(parts, { height }); return { model: apply(results, plane), plane, contact }; };
+const cut = (root, height) => { const { parts, apply } = editModel(root, true), { parts: results, plane, contact } = flattenBase(parts, { height }); return { model: apply(results, plane), plane, contact }; };
 // Unlike checkMesh, also for a model with a hollow.
 const volumeOf = root => meshParts(root).reduce((sum, { positions: p, indices }) => { for (let i = 0; i < indices.length; i += 3) sum += new THREE.Vector3(...p.subarray(indices[i] * 3, indices[i] * 3 + 3)).dot(new THREE.Vector3(...p.subarray(indices[i + 1] * 3, indices[i + 1] * 3 + 3)).cross(new THREE.Vector3(...p.subarray(indices[i + 2] * 3, indices[i + 2] * 3 + 3)))) / 6; return sum; }, 0);
 const lowest = parts => Math.min(...parts.map(part => bounds(part.positions).min[1]));

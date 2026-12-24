@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { snapshot, attribute } from './snapshot.js';
 import { srgbToLinear, PAINT_LIMITS } from './paint-core.js';
-import { weld, bounds, placement, placed, splitByColor, stlBytes, zip } from './print.js';
+import { weld, bounds, checkScale, placement, placed, splitByColor, stlBytes, zip } from './print.js';
 
 export function makePaintInput(root) {
   const limit = PAINT_LIMITS.input.toLocaleString('en-US');
@@ -70,9 +70,6 @@ export function paintedScene(result) {
   group.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, vertexColors: true, roughness: 1, metalness: 0, side: THREE.DoubleSide }))); return group;
 }
 const hex = color => '#' + color.map(v => Math.round(v * 255).toString(16).padStart(2, '0')).join('');
-function checkScale(unitsPerModelUnit) {
-  if (!Number.isFinite(unitsPerModelUnit) || unitsPerModelUnit <= 0 || unitsPerModelUnit > 1e6) throw new Error('Choose a valid millimeters-per-model-unit scale');
-}
 // Bodies in millimetres, one per colour, placed on the bed. depthMm is the skin thickness.
 export function colorBodies(result, unitsPerModelUnit = 1000, { bed, depthMm = 1.2 } = {}) {
   checkScale(unitsPerModelUnit);

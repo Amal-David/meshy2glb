@@ -87,7 +87,8 @@ export class Viewer {
       const area = canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
       ray.setFromCamera(new THREE.Vector2((event.clientX - area.left) / area.width * 2 - 1, 1 - (event.clientY - area.top) / area.height * 2), this.camera);
       const hit = ray.intersectObject(this.currentModel).find(({ face }) => face); if (!hit) return;
-      const normal = hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld)); if (normal.dot(ray.ray.direction) > 0) normal.negate();
+      const world = hit.object.matrixWorld.clone(); if (hit.instanceId !== undefined) { const own = new THREE.Matrix4(); hit.object.getMatrixAt(hit.instanceId, own); world.multiply(own); }
+      const normal = hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(world)); if (normal.dot(ray.ray.direction) > 0) normal.negate();
       this.pick(null); onPick({ point: hit.point.toArray(), normal: normal.toArray() });
     }, { signal });
   }

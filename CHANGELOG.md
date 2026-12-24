@@ -9,6 +9,18 @@
 - **Reduce triangles.** Brings a model down to a target count, for example under the paint limit, with textures, colors and rigs intact.
 - **Check for printing.** Finds overhangs past 45° and walls thinner than a chosen thickness at the current print size, and highlights them.
 - **Undo all edits** returns to the model as opened.
+- **Auto-orient** and **Lay a face on the bed** turn a model for printing; **Cut flat base** gives a rounded underside a flat one.
+- **3MF** export without paint, in millimeters.
+- **Convert all to a ZIP** converts several models at once.
+- **Smaller GLB** shrinks textures and packs geometry with meshopt.
+- **OBJ with textures (ZIP)** includes the `.mtl` file and the textures.
+- GLB and glTF files compressed with Draco or KTX2 open.
+- Short guides for common conversions under `convert/`, and links that preselect an export format with `#format=`.
+
+### Fixed
+
+- STL export writes every copy of an instanced mesh, and mirrored parts no longer come out inside out.
+- **Undo all edits** keeps the chosen export format.
 
 ## 0.3.0
 

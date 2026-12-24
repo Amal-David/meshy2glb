@@ -45,17 +45,16 @@ export function turnModel(root, down) {
 }
 
 // Returns { parts } to send to the worker and apply(results), which gives the edited copy.
-export function editModel(root) {
+// flatBase: the results will come with added vertices, which a rig or a morph has no data for.
+export function editModel(root, flatBase = false) {
   const copy = copyModel(root);
   const entries = snapshot(copy, { withAttributes: true, maxTriangles: GEOMETRY_LIMIT, limitMessage });
   if (visibleMeshes(copy).some(({ node }) => node.isInstancedMesh)) throw new Error('This model repeats a mesh by instancing, which cannot be edited here');
+  if (flatBase && entries.some(({ node }) => node.isSkinnedMesh || Object.keys(node.geometry.morphAttributes).length)) throw new Error('A flat base cannot be cut on a rigged or morphing model');
   return {
     parts: entries.map(withAttributes),
-    // plane: only for a flat base, whose results come with added vertices.
     apply(results, plane) {
-      const rigid = ({ node }) => !node.isSkinnedMesh && !Object.keys(node.geometry.morphAttributes).length;
-      if (plane !== undefined && !entries.every(rigid)) throw new Error('A flat base cannot be cut on a rigged or morphing model');
-      entries.forEach((entry, i) => { entry.faceted = isFaceted(entry.geometry); if (plane !== undefined) extend(entry, results[i].added, plane); rebuild(entry, results[i]); });
+      entries.forEach((entry, i) => { entry.faceted = isFaceted(entry.geometry); if (flatBase) extend(entry, results[i].added, plane); rebuild(entry, results[i]); });
       return copy;
     }
   };
@@ -73,6 +72,7 @@ export function liveClips(root, clips = []) {
 
 // The node's geometry with the vertices a flat base adds, on the plane at world height `plane`.
 function extend({ node, sourceIndex, geometry }, { a, b, t, down }, plane) {
+  if (!a.length) return;
   const count = geometry.attributes.position.count, extended = new THREE.BufferGeometry(), inverse = node.matrixWorld.clone().invert(), point = new THREE.Vector3(), [from, to] = [a, b].map(list => Array.from(list, v => sourceIndex[v]));
   // A direction in world space becomes a local normal through the transposed world matrix.
   const under = new THREE.Vector3(0, -1, 0).applyMatrix3(new THREE.Matrix3().setFromMatrix4(node.matrixWorld).transpose()).normalize().toArray();

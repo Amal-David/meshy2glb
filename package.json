@@ -8,6 +8,7 @@
     "test:legacy": "node --test tests/decrypt.test.mjs",
     "test:browser": "playwright test",
     "benchmark": "node scripts/benchmark.mjs",
+    "build:pages": "node scripts/build-pages.mjs",
     "build:extension": "node scripts/build-extension.mjs",
     "pretest": "node scripts/build-extension.mjs"
   },

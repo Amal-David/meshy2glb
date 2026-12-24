@@ -11,18 +11,23 @@ export function flattenBase(meshes, { height }) {
   let low = Infinity, high = -Infinity; for (const { positions } of meshes) for (let i = 1; i < positions.length; i += 3) { const y = positions[i]; if (y < low) low = y; if (y > high) high = y; }
   if (!(height > 0)) throw new Error('Choose a height above zero for the flat base');
   if (height >= (high - low) / 2) throw new Error('That would cut away half of the model or more. Choose a smaller height, or a larger print size under Export.');
+  const pieces = findPieces(meshes);
   // Rounding right at the plane can spoil a cut; a slightly higher one then works.
   for (let attempt = 0; attempt < 6; attempt++) {
-    const plane = low + height * (1 + attempt * 0.013), cut = cutAt(meshes, plane);
+    const plane = low + height * (1 + attempt * 0.013), cut = cutAt(meshes, plane, pieces);
     if (cut.contact > 0 && checkMesh(cut.meshes, 0).closed) return { parts: cut.parts, plane, contact: cut.contact };
   }
   throw new Error('The base could not be cut without opening the mesh. Try another height.');
 }
 
-function cutAt(meshes, plane) {
-  // Pieces that lie wholly under the plane are dropped.
-  const welded = weldMeshes(meshes), parent = Int32Array.from({ length: welded.positions.length / 3 }, (_, i) => i), find = finder(parent), above = new Uint8Array(parent.length);
+function findPieces(meshes) {
+  const welded = weldMeshes(meshes), parent = Int32Array.from({ length: welded.positions.length / 3 }, (_, i) => i), find = finder(parent);
   meshes.forEach(({ indices }, m) => { const ids = welded.ids[m]; for (let i = 0; i < indices.length; i += 3) for (const k of [1, 2]) { const a = find(ids[indices[i]]), b = find(ids[indices[i + k]]); if (a !== b) parent[a] = b; } });
+  return { welded, find };
+}
+function cutAt(meshes, plane, { welded, find }) {
+  // Pieces that lie wholly under the plane are dropped.
+  const above = new Uint8Array(welded.positions.length / 3);
   for (let v = 0; v < above.length; v++) if (welded.positions[v * 3 + 1] >= plane) above[find(v)] = 1;
   const parts = meshes.map(({ positions: p, indices, materialIds }, m) => {
     const count = p.length / 3, out = [], materials = [], bottom = [], a = [], b = [], t = [], down = [], known = [new Map(), new Map()], ids = welded.ids[m];
@@ -63,8 +68,8 @@ function cutAt(meshes, plane) {
       const [x, y, z] = [0, 1, 2].map(k => ids[indices[f * 3 + k]]); if (x === y || y === z || z === x) { drop[f] = 1; continue; }
       if (!bottom[f]) continue;
       const least = Math.min(x, y, z), [q, r] = x === least ? [y, z] : y === least ? [z, x] : [x, y], back = pairs.get(`${least},${r},${q}`);
-      if (back?.length) { const [n, g] = back.pop(); drop[f] = 1; n.drop[g] = 1; }
-      else { const key = `${least},${q},${r}`; if (!pairs.has(key)) pairs.set(key, []); pairs.get(key).push([{ drop }, f]); }
+      if (back?.length) { const [other, g] = back.pop(); drop[f] = 1; other[g] = 1; }
+      else { const key = `${least},${q},${r}`; if (!pairs.has(key)) pairs.set(key, []); pairs.get(key).push([drop, f]); }
     }
     return drop;
   });

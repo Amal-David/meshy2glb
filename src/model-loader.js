@@ -6,6 +6,32 @@ import { parseGlb, MAX_BYTES } from './glb.js';
 import { extension, resourceIndex, fetchBytes } from './input.js';
 import { workerJob } from './jobs.js';
 import { needsPlainGeometry } from './dequantize.js';
+import { eachMaterial } from './viewer.js';
+
+// Draco and KTX2 need decoders of their own, which come with Three.js. KTX2 is unpacked to plain
+// pixels, not to a format of this graphics card, so that painting and every export can read it.
+const DECODERS = { KHR_draco_mesh_compression: 'three/addons/libs/draco/gltf/', KHR_texture_basisu: 'three/addons/libs/basis/' };
+async function addDecoders(loader, manager, used) {
+  const path = name => import.meta.resolve(DECODERS[name]), added = [];
+  if (used.includes('KHR_draco_mesh_compression')) { const { DRACOLoader } = await import('three/addons/loaders/DRACOLoader.js'); const draco = new DRACOLoader(manager).setDecoderPath(path('KHR_draco_mesh_compression')); loader.setDRACOLoader(draco); added.push(draco); }
+  if (used.includes('KHR_texture_basisu')) {
+    const { KTX2Loader } = await import('three/addons/loaders/KTX2Loader.js'); const ktx2 = new KTX2Loader(manager).setTranscoderPath(path('KHR_texture_basisu')); ktx2.workerConfig = {}; loader.setKTX2Loader(ktx2); added.push(ktx2);
+  }
+  return () => added.forEach(item => item.dispose());
+}
+function plainTexture(texture) {
+  const { width, height } = texture.image, data = texture.mipmaps[0]?.data;
+  if (texture.format !== THREE.RGBAFormat || data?.length !== width * height * 4) throw new Error('This model uses a kind of KTX2 texture that cannot be read here');
+  const canvas = document.createElement('canvas'); canvas.width = width; canvas.height = height; canvas.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(data), width, height), 0, 0);
+  const plain = new THREE.CanvasTexture(canvas);
+  for (const key of ['name', 'wrapS', 'wrapT', 'magFilter', 'colorSpace', 'channel', 'rotation']) plain[key] = texture[key];
+  for (const key of ['offset', 'repeat', 'center']) plain[key].copy(texture[key]);
+  plain.flipY = false; texture.dispose(); return plain;
+}
+function plainTextures(root) {
+  const made = new Map();
+  eachMaterial(root, material => { for (const [key, value] of Object.entries(material)) if (value?.isCompressedTexture) { if (!made.has(value)) made.set(value, plainTexture(value)); material[key] = made.get(value); } });
+}
 
 export async function loadModel({ buffer, name, files = [], primaryFile, baseUrl = '', signal }) {
   if (buffer.byteLength > MAX_BYTES) throw new Error('Model exceeds 256 MiB');
@@ -32,6 +58,7 @@ export async function loadModel({ buffer, name, files = [], primaryFile, baseUrl
     if (url.startsWith('data:')) { if (url.length > MAX_BYTES * 1.4) throw new Error('Embedded resource exceeds budget'); return url; }
     // Embedded GLB/FBX images create blob URLs inside the loader. Source GLTF references are preflighted below.
     if (url.startsWith('blob:')) return url;
+    if (Object.values(DECODERS).some(path => url.startsWith(import.meta.resolve(path)))) return url;
     if (baseUrl) {
       const key = new URL(url, baseUrl).href;
       if (remote.has(key)) return objectUrl(remote.get(key));
@@ -49,8 +76,6 @@ export async function loadModel({ buffer, name, files = [], primaryFile, baseUrl
     else if (type === 'glb' || type === 'meshy') throw new Error(`Invalid .${type} model`);
     if (type === 'gltf') sourceJson = JSON.parse(new TextDecoder().decode(buffer));
     if (sourceJson) {
-      const unsupported = (sourceJson.extensionsRequired ?? []).filter(e => ['KHR_draco_mesh_compression', 'KHR_texture_basisu'].includes(e));
-      if (unsupported.length) throw new Error(`This build does not decode ${unsupported.join(', ')}. Export an uncompressed GLB first.`);
       const uris = [...(sourceJson.buffers ?? []), ...(sourceJson.images ?? [])].map(r => r.uri).filter(u => u && !u.startsWith('data:'));
       if (uris.some(u => /^[a-z]+:/i.test(u) && (!baseUrl || !u.startsWith('https:')))) throw new Error('Unsupported external resource URI; use local companion files');
       if (uris.length > 128) throw new Error('Too many companion resources');
@@ -63,7 +88,10 @@ export async function loadModel({ buffer, name, files = [], primaryFile, baseUrl
         }
       }
       const loader = new GLTFLoader(manager); loader.setMeshoptDecoder(MeshoptDecoder);
-      const result = await loader.parseAsync(type === 'gltf' ? JSON.stringify(sourceJson) : buffer, ''); object = result.scene; animations = result.animations;
+      const used = sourceJson.extensionsUsed ?? [], release = await addDecoders(loader, manager, used);
+      try { const result = await loader.parseAsync(type === 'gltf' ? JSON.stringify(sourceJson) : buffer, ''); object = result.scene; animations = result.animations; } finally { release(); }
+      // Few programs open these, so exports are written anew without the compression.
+      if (used.some(name => DECODERS[name])) { plainTextures(object); sourceBuffer = null; }
     } else if (type === 'obj') {
       const { OBJLoader } = await import('three/addons/loaders/OBJLoader.js'); const loader = new OBJLoader(manager), text = new TextDecoder().decode(buffer);
       const mtls = [...text.matchAll(/^mtllib\s+(.+)$/gm)].map(m => m[1].trim());

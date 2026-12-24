@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Convert a textured GLB to a color 3MF | meshy2glb</title>
+<meta name="description" content="Turn the texture of a GLB, OBJ or .meshy model into 2 to 16 filament colors and save a painted 3MF for Bambu Studio, OrcaSlicer or PrusaSlicer. Free, no upload.">
+<meta name="theme-color" content="#111524">
+<link rel="canonical" href="https://amal-david.github.io/meshy2glb/convert/glb-to-color-3mf.html">
+<meta property="og:title" content="Convert a textured GLB to a color 3MF"><meta property="og:description" content="Turn the texture of a GLB, OBJ or .meshy model into 2 to 16 filament colors and save a painted 3MF for Bambu Studio, OrcaSlicer or PrusaSlicer. Free, no upload."><meta property="og:type" content="website"><meta property="og:url" content="https://amal-david.github.io/meshy2glb/convert/glb-to-color-3mf.html"><meta property="og:image" content="https://amal-david.github.io/meshy2glb/docs/images/viewer.png">
+<link rel="stylesheet" href="../src/style.css"><link rel="stylesheet" href="../src/article.css">
+<script type="application/ld+json">{"@context":"https://schema.org","@type":"WebPage","name":"Convert a textured GLB to a color 3MF","description":"Turn the texture of a GLB, OBJ or .meshy model into 2 to 16 filament colors and save a painted 3MF for Bambu Studio, OrcaSlicer or PrusaSlicer. Free, no upload.","url":"https://amal-david.github.io/meshy2glb/convert/glb-to-color-3mf.html","isPartOf":{"@type":"WebApplication","name":"meshy2glb","url":"https://amal-david.github.io/meshy2glb/","applicationCategory":"MultimediaApplication","operatingSystem":"Any","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"}}}</script>
+</head>
+<body class="article">
+<header><a class="brand" href="../">meshy<span>2glb</span></a><nav aria-label="Main"><a href="../">Open the app</a><a href="https://github.com/Amal-David/meshy2glb">GitHub</a></nav></header>
+<main>
+<h1>Convert a textured GLB to a color 3MF</h1>
+<p>Many converters drop the texture or give the whole model one color. This app reads the texture, picks the filament colors that fit it best and paints them onto the surface, so the 3MF opens in your slicer already colored.</p>
+<p><a class="action" href="../#format=glb">Turn a texture into filament colors</a></p>
+<p class="small">Free, with no account. Your model stays on your device.</p>
+<h2>Steps</h2>
+<ol>
+<li>Drop a textured GLB, glTF, OBJ, FBX or <code>.meshy</code> model onto the app.</li>
+<li>Under <b>Texture to paint</b>, choose your printer and the number of <b>Colors</b>, then click <b>Generate paint</b>.</li>
+<li>Click a color to change it to a filament you own, then <b>Apply edited palette</b>.</li>
+<li>Under <b>Export</b>, choose <b>Painted 3MF</b>, pick your slicer and set <b>Height (mm)</b>.</li>
+<li>Open the file in the slicer and assign a filament to each color.</li>
+</ol>
+<h2>Questions</h2>
+<h3>Which slicers read the paint?</h3>
+<p>Bambu Studio, OrcaSlicer (also Snapmaker Orca) and PrusaSlicer 2. For Cura and Luban, export <b>3MF, one body per color</b> or <b>STL per color</b>.</p>
+<h3>How large can the model be?</h3>
+<p>500,000 triangles. Use <b>Reduce triangles</b> first for larger ones; the texture stays in place.</p>
+<h3>Will small details survive?</h3>
+<p>Details smaller than the chosen resolution can disappear. Compare with <b>View original</b> before you export. This feature is experimental.</p>
+<h2>More</h2>
+<ul>
+<li><a href="open-meshy-file.html">Open a .meshy file</a></li>
+<li><a href="meshy-to-glb.html">.meshy to GLB</a></li>
+<li><a href="meshy-to-stl.html">.meshy to STL</a></li>
+<li><a href="repair-ai-model-for-3d-printing.html">Repair an AI model for printing</a></li>
+<li><a href="https://github.com/Amal-David/meshy2glb/blob/main/docs/GUIDE.md">User guide</a></li>
+</ul>
+</main>
+<footer><p>meshy2glb is free and open source, and is not affiliated with Meshy AI. Only convert models you own or have permission to use.</p></footer>
+</body></html>

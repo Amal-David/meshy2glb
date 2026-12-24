@@ -36,7 +36,9 @@ SOFTWARE.
 
 **Meshoptimizer.** The decoder imported through Three.js, and the pre-existing vendored historical test decoder, are from [meshoptimizer](https://github.com/zeux/meshoptimizer), MIT, Arseny Kapoulkine. Existing notices are retained.
 
-**Meshoptimizer simplifier.** `src/vendor/meshoptimizer/meshopt_simplifier.js` is the unmodified file from the npm package `meshoptimizer` 1.3.0 (MIT, copyright Arseny Kapoulkine), with its `LICENSE.md` beside it.
+**Meshoptimizer simplifier and encoder.** `meshopt_simplifier.js` and `meshopt_encoder.js` in `src/vendor/meshoptimizer/` are the unmodified files from the npm package `meshoptimizer` 1.3.0 (MIT, copyright Arseny Kapoulkine), with its `LICENSE.md` beside them.
+
+**Draco and Basis Universal.** When a model needs them, the browser loads the [Draco](https://github.com/google/draco) and [Basis Universal](https://github.com/BinomialLLC/basis_universal) decoders that ship with the same Three.js CDN package. Both are Apache-2.0. They are not copied into this repository. The two small KTX2 images in `tests/compressed-fixtures.mjs` were made for the tests.
 
 ## Ideas, interoperability references, and independent implementation
 
