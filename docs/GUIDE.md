@@ -66,7 +66,7 @@ Choose or drop several models at once, or a folder of them. The first one opens 
 
 ## Check and fix
 
-![A damaged lamp with Show problems on: holes outlined in red and a loose ball in cyan](images/check.png)
+![The capybara with a punctured swim ring and Show problems on: holes outlined in red and a loose ball in cyan](images/check.png)
 
 Every model is checked when it opens. The **Check and fix** panel shows the result and can repair the mesh, reduce its triangles and look for printing trouble. **Undo all edits** returns to the model as opened.
 
@@ -122,7 +122,7 @@ Overhangs are drawn in yellow and thin walls in pink. The check assumes the mode
 
 ## Texture to paint (experimental)
 
-![The Texture to paint panel after generating a 4-color palette for the sample model](images/paint.png)
+![The Texture to paint panel with the capybara reduced to a 4-color palette](images/paint.png)
 
 This turns a textured model into a small set of flat color regions that a multi-material 3D printer can print.
 
