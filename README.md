@@ -10,7 +10,7 @@ A browser app that opens `.meshy` files and other 3D models, lets you inspect, r
 
 Conversion runs in your browser. Models are not uploaded anywhere, and there is no account, analytics or install step.
 
-![meshy2glb showing the built-in textured sample with the open, inspect and lighting controls](docs/images/viewer.png)
+![A deadpan capybara in a duck swim ring, with a tangerine on its head, open in meshy2glb next to the open, inspect and lighting controls](docs/images/viewer.png)
 
 ## What it does
 
@@ -36,13 +36,13 @@ Short guides: [open a .meshy file](https://amal-david.github.io/meshy2glb/conver
 
 ## Check and fix
 
-![A damaged lamp with Show problems on: holes outlined in red and a loose ball in cyan](docs/images/check.png)
+![The capybara with a punctured swim ring and Show problems on: holes outlined in red and a loose ball in cyan](docs/images/check.png)
 
 For a damaged or very large model, work in this order: repair, reduce, turn, cut a flat base, then check for printing. Above 1,500,000 triangles, reduce first. **Undo all edits** returns to the model as opened. [More](docs/GUIDE.md#check-and-fix)
 
 ## Texture to paint
 
-![The Texture to paint panel after generating a 4-color palette for the sample model](docs/images/paint.png)
+![The Texture to paint panel with the capybara reduced to a 4-color palette](docs/images/paint.png)
 
 Pick your printer and the number of colors, click **Generate paint**, then export a **Painted 3MF** for PrusaSlicer 2, Bambu Studio or OrcaSlicer. Slicers that do not read paint data, such as Luban and Cura, can use the one-body-per-color exports. [More](docs/GUIDE.md#texture-to-paint-experimental)
 
