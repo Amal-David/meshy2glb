@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { binaryCut } from '../../src/binary-cut.js';
-import { fitPalette, optimizeLabels, rgbToLab, gridEdges, distance2 } from '../../src/paint-core.js';
+import { fitPalette, optimizeLabels, rgbToLab, labToRgb, nearest, gridEdges, distance2 } from '../../src/paint-core.js';
 import { traceTextureSurface } from '../../src/contours.js';
 import { paintSurface, refineSurface, area, surfaceGraph } from '../../src/surface.js';
 import { splitByColor, weld } from '../../src/print.js';
@@ -84,14 +84,146 @@ test('fitPalette deterministically beats naive farthest-first Lloyd on multi-clu
   const p1 = fitPalette(colors, weights, 8), p2 = fitPalette(colors, weights, 8);
   assert.deepEqual(p1, p2);
   assert.equal(p1.length, 8);
-  const labs = colors.map(rgbToLab), palLab = p1.map(rgbToLab);
-  let wSum = 0, mse = 0;
-  for (let i = 0; i < labs.length; i++) {
-    let best = Infinity;
-    for (let k = 0; k < palLab.length; k++) best = Math.min(best, distance2(labs[i], palLab[k]));
-    mse += weights[i] * best; wSum += weights[i];
+  const labs = colors.map(rgbToLab);
+  const evalMse = pal => {
+    const palLab = pal.map(rgbToLab);
+    let wSum = 0, mse = 0;
+    for (let i = 0; i < labs.length; i++) {
+      let best = Infinity;
+      for (let k = 0; k < palLab.length; k++) best = Math.min(best, distance2(labs[i], palLab[k]));
+      mse += weights[i] * best; wSum += weights[i];
+    }
+    return mse / wSum;
+  };
+  // Reference baseline: single-start weighted farthest-first + 24 Lloyd iterations in Oklab
+  let largest = 0; weights.forEach((w, i) => { if (w > weights[largest]) largest = i; });
+  const ref = [labs[largest].slice()], bestD = new Float64Array(labs.length).fill(Infinity);
+  while (ref.length < 8) {
+    let best = -1, score = -1;
+    labs.forEach((p, i) => { bestD[i] = Math.min(bestD[i], distance2(p, ref.at(-1))); const s = bestD[i] * weights[i]; if (s > score) { score = s; best = i; } });
+    if (score <= 1e-14) break;
+    ref.push(labs[best].slice());
   }
-  assert.ok(mse / wSum < 0.0025, `expected low weighted Oklab MSE, got ${mse / wSum}`);
+  for (let it = 0; it < 24; it++) {
+    const sums = ref.map(() => [0, 0, 0, 0]);
+    labs.forEach((p, i) => { const s = sums[nearest(p, ref)], w = weights[i]; for (let c = 0; c < 3; c++) s[c] += p[c] * w; s[3] += w; });
+    let move = 0;
+    sums.forEach((s, i) => { if (s[3]) { const next = s.slice(0, 3).map(x => x / s[3]); move += distance2(next, ref[i]); ref[i] = next; } });
+    if (move < 1e-12) break;
+  }
+  const mseNew = evalMse(p1), mseBase = evalMse(ref.map(labToRgb));
+  assert.ok(mseNew < 0.0025, `expected low weighted Oklab MSE, got ${mseNew}`);
+  assert.ok(mseNew <= mseBase + 1e-12, `expected fitPalette (${mseNew}) <= farthest-first baseline (${mseBase})`);
+});
+
+test('PR review regressions: isolated exact cut, subnormal weights, gamut baseline, dense compact clique, tall texture, multi-scale BVH', () => {
+  // 1. Isolated binary-cut nodes compare exact unary costs without global capScale eps
+  const iso = binaryCut([[0, 1], [0, 1e16]], []);
+  assert.deepEqual([...iso.labels], [0, 0]);
+  assert.equal(iso.flow, 0);
+
+  // 2. Subnormal and extreme relative weights stay finite in fitPalette
+  const palSub = fitPalette([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [1e-310, 1e-310, 1e-310], 2);
+  assert.equal(palSub.length, 2);
+  for (const c of palSub) for (const v of c) assert.ok(Number.isFinite(v) && v >= 0 && v <= 1);
+  const palSkew = fitPalette([[1, 0, 0], [0, 1, 0], [0, 0, 1]], [1, 1e-310, 1e-310], 2);
+  assert.ok(palSkew.length >= 1 && palSkew.length <= 2);
+  for (const c of palSkew) for (const v of c) assert.ok(Number.isFinite(v) && v >= 0 && v <= 1);
+
+  // 3. Gamut-feasible baseline dominance on high-chroma 3-color input (midpoint falls outside sRGB gamut)
+  {
+    const c = [[0, 0, 1], [0, 0.3, 1], [1, 0, 0]], w = [1, 1, 1];
+    const pal = fitPalette(c, w, 2);
+    const labs = c.map(rgbToLab), palLab = pal.map(rgbToLab);
+    const sse = labs.reduce((s, p) => s + Math.min(...palLab.map(q => distance2(p, q))), 0);
+    // Exact gamut-clamped baseline (labToRgb of mean([0,0,1], [0,0.3,1]) + [1,0,0])
+    const midLab = [0, 1, 2].map(k => (labs[0][k] + labs[1][k]) / 2);
+    const basePalLab = [rgbToLab(labToRgb(midLab)), labs[2]];
+    const baseSse = labs.reduce((s, p) => s + Math.min(...basePalLab.map(q => distance2(p, q))), 0);
+    assert.ok(sse <= baseSse + 1e-12, `expected gamut-feasible SSE (${sse}) <= gamut-clamped baseline (${baseSse})`);
+  }
+
+  // 4. Compacted graphs exceeding m > 8*n fall back cleanly instead of throwing
+  {
+    const colors = Array.from({ length: 20 }, () => [0.5, 0.5, 0.5]);
+    const palette = [[0.5, 0.5, 0.5], [0.51, 0.5, 0.5], [0.6, 0.5, 0.5]];
+    const edges = [];
+    for (let i = 0; i < 18; i++) for (let j = i + 1; j < 18; j++) edges.push([i, j, 1]);
+    const res = optimizeLabels(colors, palette, edges, { initial: new Uint8Array(20).fill(1) });
+    assert.equal(res.labels.length, 20);
+    res.energies.forEach((e, i) => { if (i) assert.ok(e <= res.energies[i - 1] + 1e-8); });
+  }
+  {
+    const pal = [[0.49, 0.5, 0.5], [0.51, 0.5, 0.5], [0.5, 0.51, 0.5]];
+    const colors = Array.from({ length: 70 }, (_, i) => pal[i % 3]);
+    const edges = [];
+    for (let i = 0; i < 30; i++) for (let j = i + 1; j < 30; j++) edges.push([i, j, 10]);
+    const res = optimizeLabels(colors, pal, edges, { strength: 5 });
+    assert.equal(res.labels.length, 70);
+    res.energies.forEach((e, i) => { if (i) assert.ok(e <= res.energies[i - 1] + 1e-8); });
+  }
+
+  // 5. Tall non-square texture (8x1024) shares horizontal marks above row 512 with zero hanging edges
+  {
+    const w = 8, h = 1024, data = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const col = y < 768 ? [255, 255, 255, 255] : (x < 4 ? [255, 0, 0, 255] : [0, 0, 255, 255]);
+      data.set(col, (y * w + x) * 4);
+    }
+    const tex = { width: w, height: h, data, matrix: [1, 0, 0, 0, 1, 0, 0, 0, 1], wrapS: 1001, wrapT: 1001, flipY: false, srgb: true, nearest: true };
+    const v = (x, y) => ({ p: [x, y, 0], uv: [x, y], linear: [1, 1, 1] });
+    const sq = [{ v: [v(0, 0), v(1, 0), v(1, 1)], group: 'a', material: 0 }, { v: [v(0, 0), v(1, 1), v(0, 1)], group: 'a', material: 0 }];
+    const traced = traceTextureSurface(sq, [{ linear: [1, 1, 1], texture: tex }], [[1, 1, 1], [1, 0, 0], [0, 0, 1]], { resolution: 8 });
+    const edgeUses = new Map();
+    for (const t of traced.triangles) for (let e = 0; e < 3; e++) {
+      const a = t.v[e].p, b = t.v[(e + 1) % 3].p, k = [a.join(','), b.join(',')].sort().join('|');
+      const rec = edgeUses.get(k) ?? { n: 0, a, b }; rec.n++; edgeUses.set(k, rec);
+    }
+    for (const { n, a, b } of edgeUses.values()) {
+      assert.ok(n <= 2);
+      if (n === 1) {
+        const onOuter = (a[0] === 0 && b[0] === 0) || (a[0] === 1 && b[0] === 1) || (a[1] === 0 && b[1] === 0) || (a[1] === 1 && b[1] === 1);
+        assert.ok(onOuter, `hanging interior edge on 8x1024 texture: ${a} -> ${b}`);
+      }
+    }
+  }
+
+  // 6. Multi-scale dense cluster (unit cube + tiny 0.001-radius 10k-tri sphere) finishes rapidly in BVH splitByColor
+  {
+    const positions = [], labels = [], faceGroups = [];
+    // Unit cube (group 0, base color 0)
+    const cc = [[0,0,0],[1,0,0],[1,1,0],[0,1,0],[0,0,1],[1,0,1],[1,1,1],[0,1,1]];
+    const cf = [[0,2,1],[0,3,2],[4,5,6],[4,6,7],[0,1,5],[0,5,4],[1,2,6],[1,6,5],[2,3,7],[2,7,6],[3,0,4],[3,4,7]];
+    for (const f of cf) {
+      for (const idx of f) positions.push(...cc[idx]);
+      labels.push(0); faceGroups.push(0);
+    }
+    // Tiny detailed sphere (radius 0.001 at [1.01, 0.51, 0.51], 72x72 => ~10k tris, group 1, color 1)
+    const W = 72, H = 72, r = 0.001, cx = 1.01, cy = 0.51, cz = 0.51;
+    const sp = (i, j) => {
+      const seam = i === W ? 0 : i, th = seam / W * 2 * Math.PI, ph = j / H * Math.PI, pole = j === 0 || j === H;
+      return [cx + (pole ? 0 : r * Math.sin(ph) * Math.cos(th)), cy + (pole ? (j ? -r : r) : r * Math.cos(ph)), cz + (pole ? 0 : r * Math.sin(ph) * Math.sin(th))];
+    };
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) {
+      const a = sp(i, j), b = sp(i + 1, j), c = sp(i, j + 1), d = sp(i + 1, j + 1);
+      if (j > 0) { positions.push(...a, ...b, ...c); labels.push(1); faceGroups.push(1); }
+      if (j < H - 1) { positions.push(...b, ...d, ...c); labels.push(1); faceGroups.push(1); }
+    }
+    const t0 = performance.now();
+    const bodies = splitByColor({
+      positions: new Float64Array(positions),
+      faceGroups: new Uint32Array(faceGroups),
+      labels: new Uint8Array(labels),
+      palette: [[0.9, 0.9, 0.9], [0.9, 0.2, 0.2]]
+    }, 0.00001);
+    const ms = performance.now() - t0;
+    assert.equal(bodies.length, 2);
+    assert.ok(ms < 1500, `expected BVH splitByColor to avoid quadratic stall, took ${ms.toFixed(1)}ms`);
+    for (const body of bodies) {
+      assert.equal(closedBody(body), true);
+      assert.ok(bodyVolume(body) > 0);
+    }
+  }
 });
 
 test('bilinear contour tracing + coplanar simplification cuts diagonals cleanly with zero seams or degenerates', () => {

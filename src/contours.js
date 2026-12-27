@@ -1122,7 +1122,7 @@ export function traceTextureSurface(input, materials, palette, { resolution = 12
   let traced = 0, regions = 0, work = 0, arenaPos = 0, uCount = 0;
   const boundary = new EdgeIndex(IN * 2), boundaryMarks = [];
   const allIntMarks = [], allChordMarks = [];
-  const faceChordMap = new Map();
+  const faceChordMap = new Map(), faceOverflowIntMap = new Map();
   let curFaceStamp = 0;
 
   function edgeFromBuf(face, buf, ia, ib, w, h, reg) {
@@ -1140,31 +1140,43 @@ export function traceTextureSurface(input, materials, palette, { resolution = 12
     const ax = buf[ia], ay = buf[ia + 1], bx = buf[ib], by = buf[ib + 1];
     if (Math.abs(ax - bx) < eps) {
       const idx2 = Math.round(ax * (w * 2)), lineVal = idx2 / (w * 2);
-      if (Math.abs(ax - lineVal) < eps && Math.abs(bx - lineVal) < eps && idx2 >= 0 && idx2 <= 1024) {
+      if (Math.abs(ax - lineVal) < eps && Math.abs(bx - lineVal) < eps && idx2 >= 0 && idx2 <= w * 2) {
         let marks;
-        if (_intMarkStamp[idx2] !== curFaceStamp) {
-          _intMarkStamp[idx2] = curFaceStamp;
-          marks = [];
-          _intMarkArr[idx2] = marks;
-          allIntMarks.push(marks);
+        if (idx2 <= 1024) {
+          if (_intMarkStamp[idx2] !== curFaceStamp) {
+            _intMarkStamp[idx2] = curFaceStamp;
+            marks = [];
+            _intMarkArr[idx2] = marks;
+            allIntMarks.push(marks);
+          } else {
+            marks = _intMarkArr[idx2];
+          }
         } else {
-          marks = _intMarkArr[idx2];
+          const oKey = idx2 * 2;
+          marks = faceOverflowIntMap.get(oKey);
+          if (!marks) { marks = []; faceOverflowIntMap.set(oKey, marks); allIntMarks.push(marks); }
         }
         return { kind: 2, axis: 0, lineVal, marks, a: ay, b: by };
       }
     }
     if (Math.abs(ay - by) < eps) {
       const idx2 = Math.round(ay * (h * 2)), lineVal = idx2 / (h * 2);
-      if (Math.abs(ay - lineVal) < eps && Math.abs(by - lineVal) < eps && idx2 >= 0 && idx2 <= 1024) {
-        const slot = 1028 + idx2;
+      if (Math.abs(ay - lineVal) < eps && Math.abs(by - lineVal) < eps && idx2 >= 0 && idx2 <= h * 2) {
         let marks;
-        if (_intMarkStamp[slot] !== curFaceStamp) {
-          _intMarkStamp[slot] = curFaceStamp;
-          marks = [];
-          _intMarkArr[slot] = marks;
-          allIntMarks.push(marks);
+        if (idx2 <= 1024) {
+          const slot = 1028 + idx2;
+          if (_intMarkStamp[slot] !== curFaceStamp) {
+            _intMarkStamp[slot] = curFaceStamp;
+            marks = [];
+            _intMarkArr[slot] = marks;
+            allIntMarks.push(marks);
+          } else {
+            marks = _intMarkArr[slot];
+          }
         } else {
-          marks = _intMarkArr[slot];
+          const oKey = idx2 * 2 + 1;
+          marks = faceOverflowIntMap.get(oKey);
+          if (!marks) { marks = []; faceOverflowIntMap.set(oKey, marks); allIntMarks.push(marks); }
         }
         return { kind: 2, axis: 1, lineVal, marks, a: ax, b: bx };
       }
@@ -1180,7 +1192,7 @@ export function traceTextureSurface(input, materials, palette, { resolution = 12
         if (err < bestErr) { bestErr = err; bestEdge = pe; }
       }
       if (bestEdge && bestEdge.clen2 > 1e-24) {
-        const key = (reg.cy * 516 + reg.cx) * 16 + bestEdge.chordSlot;
+        const key = (reg.cy * (w + 4) + reg.cx) * 16 + bestEdge.chordSlot;
         let marks = faceChordMap.get(key);
         if (!marks) { marks = []; faceChordMap.set(key, marks); allChordMarks.push(marks); }
         const ta = ((ax - bestEdge.cx0) * bestEdge.cdx + (ay - bestEdge.cy0) * bestEdge.cdy) / bestEdge.clen2;
@@ -1254,10 +1266,11 @@ export function traceTextureSurface(input, materials, palette, { resolution = 12
       continue;
     }
 
-    // Advance per-face stamp for Class-2 interior marks & reset tiny per-face Class-3 chord Map
+    // Advance per-face stamp for Class-2 interior marks & reset tiny per-face maps
     if (++_intStampSeq >= 2147483600) { _intMarkStamp.fill(0); _intStampSeq = 1; }
     curFaceStamp = _intStampSeq;
     if (faceChordMap.size) faceChordMap.clear();
+    if (faceOverflowIntMap.size) faceOverflowIntMap.clear();
 
     const ori = determinant > 0 ? 1 : -1;
     const invDet = 1 / determinant;

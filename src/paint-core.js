@@ -609,8 +609,8 @@ function initWuOklab(labs, wArr, n, count) {
   const k = boxes.length;
   const centroids = new Float64Array(k * 3);
   for (let c = 0; c < k; c++) {
-    const b = boxes[c], inv = 1 / b.W, co = c * 3;
-    centroids[co] = b.sL * inv; centroids[co + 1] = b.sA * inv; centroids[co + 2] = b.sB * inv;
+    const b = boxes[c], w = b.W, co = c * 3;
+    centroids[co] = b.sL / w; centroids[co + 1] = b.sA / w; centroids[co + 2] = b.sB / w;
   }
   return { centroids, k };
 }
@@ -783,9 +783,9 @@ function initWard(labs, wArr, n, count) {
   }
   const active = [];
   for (let c = 0; c < M; c++) {
-    if (cW[c] > 0) {
-      const inv = 1 / cW[c];
-      cL[c] *= inv; cA[c] *= inv; cB[c] *= inv;
+    const w = cW[c];
+    if (w > 0) {
+      cL[c] /= w; cA[c] /= w; cB[c] /= w;
       active.push(c);
     }
   }
@@ -802,10 +802,10 @@ function initWard(labs, wArr, n, count) {
       }
     }
     const a = active[bestI], b = active[bestJ];
-    const wa = cW[a], wb = cW[b], nw = wa + wb, inv = 1 / nw;
-    cL[a] = (wa * cL[a] + wb * cL[b]) * inv;
-    cA[a] = (wa * cA[a] + wb * cA[b]) * inv;
-    cB[a] = (wa * cB[a] + wb * cB[b]) * inv;
+    const wa = cW[a], wb = cW[b], nw = wa + wb;
+    cL[a] = (wa * cL[a] + wb * cL[b]) / nw;
+    cA[a] = (wa * cA[a] + wb * cA[b]) / nw;
+    cB[a] = (wa * cB[a] + wb * cB[b]) / nw;
     cW[a] = nw;
     active.splice(bestJ, 1);
   }
@@ -849,8 +849,8 @@ function buildOklabCoreset(labs, wArr, n, B = 13) {
   for (let idx = 0; idx < cells; idx++) {
     const w = cw[idx];
     if (w > 0) {
-      const inv = 1 / w, o = p * 3;
-      outLabs[o] = cL[idx] * inv; outLabs[o + 1] = cA[idx] * inv; outLabs[o + 2] = cB[idx] * inv;
+      const o = p * 3;
+      outLabs[o] = cL[idx] / w; outLabs[o + 1] = cA[idx] / w; outLabs[o + 2] = cB[idx] / w;
       outW[p++] = w;
     }
   }
@@ -919,9 +919,10 @@ function runFlatLloyd(labs, wArr, n, centroids, k, maxIter, ws, projectGamut = f
 
     let move2 = 0, maxDrift1 = 0, maxDrift2 = 0, argMax1 = 0;
     for (let c = 0; c < k; c++) {
-      if (sumW[c] > 0) {
-        const inv = 1 / sumW[c], co = c * 3;
-        let nL = sumL[c] * inv, nA = sumA[c] * inv, nB = sumB[c] * inv;
+      const sw = sumW[c];
+      if (sw > 0) {
+        const co = c * 3;
+        let nL = sumL[c] / sw, nA = sumA[c] / sw, nB = sumB[c] / sw;
         if (projectGamut) {
           projectOklabToGamut(nL, nA, nB, _lloydLab, 0, null);
           nL = _lloydLab[0]; nA = _lloydLab[1]; nB = _lloydLab[2];
@@ -997,9 +998,10 @@ function runHartiganWong(labs, wArr, n, centroids, k, maxPasses, ws) {
     sumW[best] += w; sumL[best] += w * pL; sumA[best] += w * pA; sumB[best] += w * pB;
   }
   for (let c = 0; c < k; c++) {
-    if (sumW[c] > 0) {
-      const inv = 1 / sumW[c], co = c * 3;
-      centroids[co] = sumL[c] * inv; centroids[co + 1] = sumA[c] * inv; centroids[co + 2] = sumB[c] * inv;
+    const sw = sumW[c];
+    if (sw > 0) {
+      const co = c * 3;
+      centroids[co] = sumL[c] / sw; centroids[co + 1] = sumA[c] / sw; centroids[co + 2] = sumB[c] / sw;
     }
   }
 
@@ -1039,13 +1041,12 @@ function runHartiganWong(labs, wArr, n, centroids, k, maxPasses, ws) {
         assign[i] = b;
         sumW[a] = waNew;
         sumL[a] -= w * pL; sumA[a] -= w * pA; sumB[a] -= w * pB;
-        const invA = 1 / waNew;
-        centroids[ao] = sumL[a] * invA; centroids[ao + 1] = sumA[a] * invA; centroids[ao + 2] = sumB[a] * invA;
+        centroids[ao] = sumL[a] / waNew; centroids[ao + 1] = sumA[a] / waNew; centroids[ao + 2] = sumB[a] / waNew;
         const wbNew = sumW[b] + w;
         sumW[b] = wbNew;
         sumL[b] += w * pL; sumA[b] += w * pA; sumB[b] += w * pB;
-        const invB = 1 / wbNew, bo = b * 3;
-        centroids[bo] = sumL[b] * invB; centroids[bo + 1] = sumA[b] * invB; centroids[bo + 2] = sumB[b] * invB;
+        const bo = b * 3;
+        centroids[bo] = sumL[b] / wbNew; centroids[bo + 1] = sumA[b] / wbNew; centroids[bo + 2] = sumB[b] / wbNew;
         live[a] = 1; live[b] = 1; nextLive[a] = 1; nextLive[b] = 1;
         transfers++;
       }
@@ -1060,9 +1061,10 @@ function runHartiganWong(labs, wArr, n, centroids, k, maxPasses, ws) {
     sumW[c] += w; sumL[c] += w * labs[o]; sumA[c] += w * labs[o + 1]; sumB[c] += w * labs[o + 2];
   }
   for (let c = 0; c < k; c++) {
-    if (sumW[c] > 0) {
-      const inv = 1 / sumW[c], co = c * 3;
-      centroids[co] = sumL[c] * inv; centroids[co + 1] = sumA[c] * inv; centroids[co + 2] = sumB[c] * inv;
+    const sw = sumW[c];
+    if (sw > 0) {
+      const co = c * 3;
+      centroids[co] = sumL[c] / sw; centroids[co + 1] = sumA[c] / sw; centroids[co + 2] = sumB[c] / sw;
     }
   }
 }
@@ -1177,7 +1179,7 @@ function runSwapTeleport(labs, wArr, n, centroids, k, maxRounds, ws) {
 
 // Gamut-Feasible Projected Gauss-Newton + Strictly-Gated Dual-Optimal RGB8 Boundary Nudge
 // Strictly preserves H108 baseline dominance and M0112 continuous MSE non-regression while minimizing mseRgb8!
-function finalizeGamutAndRgb8(labs, wArr, n, centroids, k, baselineSSE, ws) {
+function finalizeGamutAndRgb8(labs, wArr, n, centroids, k, baselineCentroids, baselineK, ws) {
   // Step 1: Exact PGN sRGB-gamut projection + in-loop gamut-feasible Lloyd if any centroid was outside gamut
   let anyOut = false;
   const palRgb = new Array(k);
@@ -1199,6 +1201,17 @@ function finalizeGamutAndRgb8(labs, wArr, n, centroids, k, baselineSSE, ws) {
     }
   }
 
+  // Gamut-feasible baseline comparison (ensures returned palette never exceeds gamut-projected Candidate 0)
+  const baseRgb = new Array(baselineK);
+  const baseLab = new Float64Array(baselineK * 3);
+  for (let c = 0; c < baselineK; c++) {
+    const co = c * 3;
+    const rgb = labToRgb([baselineCentroids[co], baselineCentroids[co + 1], baselineCentroids[co + 2]]);
+    baseRgb[c] = rgb;
+    srgbToLabInto(rgb[0], rgb[1], rgb[2], baseLab, co);
+  }
+  const gamutBaselineSSE = exactWeightedSSE(labs, wArr, n, baseLab, baselineK);
+
   // Step 2: Evaluate exact continuous and RGB8-rounded full-N SSEs
   const inv255 = 1 / 255;
   const palRgb8Lab = new Float64Array(k * 3);
@@ -1208,7 +1221,17 @@ function finalizeGamutAndRgb8(labs, wArr, n, centroids, k, baselineSSE, ws) {
     srgbToLabInto(Math.round(rgb[0] * 255) * inv255, Math.round(rgb[1] * 255) * inv255, Math.round(rgb[2] * 255) * inv255, palRgb8Lab, co);
   }
   let curLabSSE = exactWeightedSSE(labs, wArr, n, palLab, k);
+  if (curLabSSE > gamutBaselineSSE + 1e-15 * gamutBaselineSSE && baselineK === k) {
+    for (let c = 0; c < k; c++) {
+      const co = c * 3, rgb = baseRgb[c];
+      palRgb[c] = rgb;
+      palLab[co] = baseLab[co]; palLab[co + 1] = baseLab[co + 1]; palLab[co + 2] = baseLab[co + 2];
+      srgbToLabInto(Math.round(rgb[0] * 255) * inv255, Math.round(rgb[1] * 255) * inv255, Math.round(rgb[2] * 255) * inv255, palRgb8Lab, co);
+    }
+    curLabSSE = gamutBaselineSSE;
+  }
   let curRgb8SSE = exactWeightedSSE(labs, wArr, n, palRgb8Lab, k);
+  const baselineSSE = gamutBaselineSSE;
 
   // Step 3: Per-centroid RGB8 8-corner check with minimal-shift boundary nudge, strictly gated on FULL-N SSE!
   const candLab = new Float64Array(3);
@@ -1277,11 +1300,11 @@ export function fitPalette(colors, weights, count = 4) {
   if (!rawN || rawN > 100000 || !Number.isInteger(count) || count < 2 || count > 16) throw new Error('Palette needs samples and 2–16 colors');
   if (weights.length !== rawN) throw new Error('Invalid sample areas');
 
-  let posCount = 0;
+  let posCount = 0, maxW = 0;
   for (let i = 0; i < rawN; i++) {
     const w = weights[i];
     if (!Number.isFinite(w) || w < 0) throw new Error('Invalid sample areas');
-    if (w > 0) posCount++;
+    if (w > 0) { posCount++; if (w > maxW) maxW = w; }
   }
   if (posCount === 0) throw new Error('Invalid sample areas');
 
@@ -1319,7 +1342,7 @@ export function fitPalette(colors, weights, count = 4) {
     if (w === 0) continue;
     const rgb = colors[i];
     srgbToLabInto(rgb[0], rgb[1], rgb[2], labs, pIdx * 3);
-    wArr[pIdx] = w;
+    wArr[pIdx] = w / maxW;
     pIdx++;
   }
 
@@ -1383,7 +1406,7 @@ export function fitPalette(colors, weights, count = 4) {
     if (swapSSE < bestSSE) { bestSSE = swapSSE; bestCentroids = work; }
   }
 
-  return finalizeGamutAndRgb8(labs, wArr, posCount, bestCentroids, bestK, baselineSSE, fullWs);
+  return finalizeGamutAndRgb8(labs, wArr, posCount, bestCentroids, bestK, cand0.centroids, cand0.k, fullWs);
 }
 
 // =========================================================================
@@ -1843,6 +1866,8 @@ function solveAlphaExpansionSubgraph(fn, count, fU, fm, fA, fB, fW, fLabels, max
       }
       if (!canImprove) { labelLastRun[alpha] = stepCounter; continue; }
 
+      if (subN > 100000 || subM > subN * 8) { cutLimited = true; break; }
+
       try {
         const cut = binaryCutFlat(subN, subU0, subU1, subA, subB, subW, { maxSteps: perCutBudget, m: subM, skipValidate: true, outLabels: _aeCutLbl });
         totalCutSteps += cut.steps;
@@ -1877,7 +1902,7 @@ function solveAlphaExpansionSubgraph(fn, count, fU, fm, fA, fB, fW, fLabels, max
         }
         labelLastRun[alpha] = stepCounter;
       } catch (error) {
-        if (!error.message.includes('operation budget')) throw error;
+        if (!error.message.includes('operation budget') && !error.message.includes('budget exceeded')) throw error;
         cutLimited = true;
         break;
       }
@@ -1935,6 +1960,7 @@ function solveAlphaExpansionSubgraph(fn, count, fU, fm, fA, fB, fW, fLabels, max
         subA[subM] = ia; subB[subM] = ib; subW[subM] = w; subM++;
       }
       for (let u = 0; u < subN; u++) idxMap[revMap[u]] = -1;
+      if (subN > 100000 || subM > subN * 8) { cutLimited = true; continue; }
       try {
         const cut = binaryCutFlat(subN, subU0, subU1, subA, subB, subW, { maxSteps: perCutBudget, m: subM, skipValidate: true, outLabels: _aeCutLbl });
         totalCutSteps += cut.steps;
@@ -1955,7 +1981,7 @@ function solveAlphaExpansionSubgraph(fn, count, fU, fm, fA, fB, fW, fLabels, max
           }
         }
       } catch (error) {
-        if (!error.message.includes('operation budget')) throw error;
+        if (!error.message.includes('operation budget') && !error.message.includes('budget exceeded')) throw error;
         cutLimited = true;
         break;
       }

@@ -145,7 +145,7 @@ function runPeelCascade(n, m, edgeA, edgeB, edgeW, freeEdges, freeList, peelTail
       const diff = ov - zv;
       const tol = 1e-11 * (initDegW[v] + zv + ov);
       if (rem === 0) {
-        state[v] = ov > zv + eps ? 1 : 2;
+        state[v] = ov > zv ? 1 : 2;
         peelQ[peelTail++] = v;
       } else if (diff > rem + tol) {
         state[v] = 1;
@@ -379,7 +379,7 @@ function binaryCutCore(n, m, edgeA, edgeB, edgeW, capScale, activeEdges, maxStep
     const tol = 1e-11 * (dw + z + o);
     if (dw === 0) {
       let v;
-      if (o > z + eps) { state[i] = 5; v = z; }
+      if (o > z) { state[i] = 5; v = z; }
       else { state[i] = 6; v = o; }
       const t = flowSum + v;
       flowComp += flowSum >= v ? (flowSum - t) + v : (v - t) + flowSum;
@@ -448,7 +448,7 @@ function binaryCutCore(n, m, edgeA, edgeB, edgeW, capScale, activeEdges, maxStep
       const rem = degW[i], zv = pu0[i], ov = pu1[i], diff = ov - zv;
       const tol = 1e-11 * (initDegW[i] + zv + ov);
       if (rem === 0) {
-        state[i] = ov > zv + eps ? 1 : 2;
+        state[i] = ov > zv ? 1 : 2;
         peelQ[peelTail++] = i;
       } else if (diff > rem + tol) {
         state[i] = 1;

@@ -89,67 +89,154 @@ export function weld(result) {
   return { ids: ids.slice(0, kept * 3), labels: labels.slice(0, kept), faceGroups: fgOut.slice(0, kept), positions };
 }
 
-// One printable body per colour, for slicers that do not read paint data.
-// The first body is the whole model in the colour covering the most area. Every
-// other colour becomes a closed skin `depth` model units thick: its painted faces,
-// the same faces pushed inward along the vertex normals, and walls around its
-// outline. Skins lie inside the first body, so a slicer that lets later parts
-// override earlier ones prints each colour where it was painted.
-// 3D-DDA grid traversal for ray (o, d) up to maxT; exit-face normal test prunes same-side coplanar triangles in 3 flops.
-function traceGrid(ox, oy, oz, dx, dy, dz, maxT, skipV, vGroup, ids, P, faceNorms, faceGroups, cellStart, cellTris, gx0, gy0, gz0, invS, s, nx, ny, nz, stamp, triStamp, scaleEps) {
+// Flat typed-array AABB BVH (midpoint longest-axis split) for scale-invariant opposite-wall ray queries.
+// Handles dense local clusters (e.g. a small detailed mesh next to a large body) in O(log T) per ray.
+function buildTriBvh(P, ids, T) {
+  const tMinX = new Float64Array(T), tMinY = new Float64Array(T), tMinZ = new Float64Array(T);
+  const tMaxX = new Float64Array(T), tMaxY = new Float64Array(T), tMaxZ = new Float64Array(T);
+  const tCx = new Float64Array(T), tCy = new Float64Array(T), tCz = new Float64Array(T);
+  const triIdx = new Int32Array(T);
+  for (let t = 0; t < T; t++) {
+    triIdx[t] = t;
+    const t3 = t * 3, a = ids[t3] * 3, b = ids[t3 + 1] * 3, c = ids[t3 + 2] * 3;
+    const ax = P[a], bx = P[b], cx = P[c];
+    const ay = P[a + 1], by = P[b + 1], cy = P[c + 1];
+    const az = P[a + 2], bz = P[b + 2], cz = P[c + 2];
+    const x0 = ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx);
+    const x1 = ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx);
+    const y0 = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy);
+    const y1 = ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy);
+    const z0 = az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz);
+    const z1 = az > bz ? (az > cz ? az : cz) : (bz > cz ? bz : cz);
+    tMinX[t] = x0; tMaxX[t] = x1; tCx[t] = (x0 + x1) * 0.5;
+    tMinY[t] = y0; tMaxY[t] = y1; tCy[t] = (y0 + y1) * 0.5;
+    tMinZ[t] = z0; tMaxZ[t] = z1; tCz[t] = (z0 + z1) * 0.5;
+  }
+  const maxNodes = Math.max(1, 2 * T);
+  const bMinX = new Float64Array(maxNodes), bMinY = new Float64Array(maxNodes), bMinZ = new Float64Array(maxNodes);
+  const bMaxX = new Float64Array(maxNodes), bMaxY = new Float64Array(maxNodes), bMaxZ = new Float64Array(maxNodes);
+  // Internal node: leftChild = nA[u], rightChild = nB[u] (> 0). Leaf: start = nA[u], count = -nB[u] (<= 0).
+  const nA = new Int32Array(maxNodes), nB = new Int32Array(maxNodes);
+  const stkNode = new Int32Array(128), stkStart = new Int32Array(128), stkEnd = new Int32Array(128);
+  let nodeCount = 1, sp = 0;
+  stkNode[0] = 0; stkStart[0] = 0; stkEnd[0] = T; sp = 1;
+  while (sp > 0) {
+    sp--;
+    const u = stkNode[sp], start = stkStart[sp], end = stkEnd[sp], cnt = end - start;
+    let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+    let cx0 = Infinity, cy0 = Infinity, cz0 = Infinity, cx1 = -Infinity, cy1 = -Infinity, cz1 = -Infinity;
+    for (let i = start; i < end; i++) {
+      const t = triIdx[i];
+      if (tMinX[t] < x0) x0 = tMinX[t]; if (tMaxX[t] > x1) x1 = tMaxX[t];
+      if (tMinY[t] < y0) y0 = tMinY[t]; if (tMaxY[t] > y1) y1 = tMaxY[t];
+      if (tMinZ[t] < z0) z0 = tMinZ[t]; if (tMaxZ[t] > z1) z1 = tMaxZ[t];
+      const vx = tCx[t], vy = tCy[t], vz = tCz[t];
+      if (vx < cx0) cx0 = vx; if (vx > cx1) cx1 = vx;
+      if (vy < cy0) cy0 = vy; if (vy > cy1) cy1 = vy;
+      if (vz < cz0) cz0 = vz; if (vz > cz1) cz1 = vz;
+    }
+    bMinX[u] = x0; bMinY[u] = y0; bMinZ[u] = z0;
+    bMaxX[u] = x1; bMaxY[u] = y1; bMaxZ[u] = z1;
+    if (cnt <= 8 || sp >= 124 || nodeCount + 2 > maxNodes) {
+      nA[u] = start; nB[u] = -cnt;
+      continue;
+    }
+    const dx = cx1 - cx0, dy = cy1 - cy0, dz = cz1 - cz0;
+    const maxD = dx >= dy ? (dx >= dz ? dx : dz) : (dy >= dz ? dy : dz);
+    if (maxD <= 0) {
+      nA[u] = start; nB[u] = -cnt;
+      continue;
+    }
+    const cArr = maxD === dx ? tCx : maxD === dy ? tCy : tCz;
+    const midVal = (maxD === dx ? cx0 + cx1 : maxD === dy ? cy0 + cy1 : cz0 + cz1) * 0.5;
+    let lo = start, hi = end - 1;
+    while (lo <= hi) {
+      if (cArr[triIdx[lo]] < midVal) lo++;
+      else { const tmp = triIdx[lo]; triIdx[lo] = triIdx[hi]; triIdx[hi] = tmp; hi--; }
+    }
+    let mid = lo;
+    if (mid <= start || mid >= end) mid = (start + end) >> 1;
+    const left = nodeCount++, right = nodeCount++;
+    nA[u] = left; nB[u] = right;
+    // Push larger child first so stack stays O(log T).
+    if (mid - start >= end - mid) {
+      stkNode[sp] = left; stkStart[sp] = start; stkEnd[sp] = mid; sp++;
+      stkNode[sp] = right; stkStart[sp] = mid; stkEnd[sp] = end; sp++;
+    } else {
+      stkNode[sp] = right; stkStart[sp] = mid; stkEnd[sp] = end; sp++;
+      stkNode[sp] = left; stkStart[sp] = start; stkEnd[sp] = mid; sp++;
+    }
+  }
+  return { bMinX, bMinY, bMinZ, bMaxX, bMaxY, bMaxZ, nA, nB, triIdx };
+}
+
+function rayBoxNear(ox, oy, oz, invX, invY, invZ, x0, y0, z0, x1, y1, z1, tMax) {
+  let tx0 = (x0 - ox) * invX, tx1 = (x1 - ox) * invX;
+  if (tx0 > tx1) { const s = tx0; tx0 = tx1; tx1 = s; }
+  let ty0 = (y0 - oy) * invY, ty1 = (y1 - oy) * invY;
+  if (ty0 > ty1) { const s = ty0; ty0 = ty1; ty1 = s; }
+  let tz0 = (z0 - oz) * invZ, tz1 = (z1 - oz) * invZ;
+  if (tz0 > tz1) { const s = tz0; tz0 = tz1; tz1 = s; }
+  const tNear = tx0 > ty0 ? (tx0 > tz0 ? tx0 : tz0) : (ty0 > tz0 ? ty0 : tz0);
+  const tFar = tx1 < ty1 ? (tx1 < tz1 ? tx1 : tz1) : (ty1 < tz1 ? ty1 : tz1);
+  if (tFar < 0 || tNear > tFar || tNear > tMax) return Infinity;
+  return tNear > 0 ? tNear : 0;
+}
+
+// Front-to-back BVH traversal with hard per-ray candidate budget (prevents quadratic stalls on degenerate piles).
+function traceBvh(ox, oy, oz, dx, dy, dz, maxT, skipV, vGroup, ids, P, faceNorms, faceGroups, bvh, stack, scaleEps) {
   let tMax = maxT;
-  const nudge = Math.max(1e-15, scaleEps * 1e-7);
   const detEps = Math.max(1e-30, scaleEps * scaleEps * 1e-14);
   const hitEps = Math.max(1e-15, scaleEps * 1e-9);
-  const x0 = ox + dx * nudge, y0 = oy + dy * nudge, z0 = oz + dz * nudge;
-  let ix = Math.floor((x0 - gx0) * invS), iy = Math.floor((y0 - gy0) * invS), iz = Math.floor((z0 - gz0) * invS);
-  if (ix < 0) ix = 0; else if (ix >= nx) ix = nx - 1;
-  if (iy < 0) iy = 0; else if (iy >= ny) iy = ny - 1;
-  if (iz < 0) iz = 0; else if (iz >= nz) iz = nz - 1;
-  const stepX = dx > 0 ? 1 : dx < 0 ? -1 : 0;
-  const stepY = dy > 0 ? 1 : dy < 0 ? -1 : 0;
-  const stepZ = dz > 0 ? 1 : dz < 0 ? -1 : 0;
-  const tDeltaX = stepX !== 0 ? Math.abs(s / dx) : Infinity;
-  const tDeltaY = stepY !== 0 ? Math.abs(s / dy) : Infinity;
-  const tDeltaZ = stepZ !== 0 ? Math.abs(s / dz) : Infinity;
-  let tNextX = stepX > 0 ? ((gx0 + (ix + 1) * s - ox) / dx) : stepX < 0 ? ((gx0 + ix * s - ox) / dx) : Infinity;
-  let tNextY = stepY > 0 ? ((gy0 + (iy + 1) * s - oy) / dy) : stepY < 0 ? ((gy0 + iy * s - oy) / dy) : Infinity;
-  let tNextZ = stepZ > 0 ? ((gz0 + (iz + 1) * s - oz) / dz) : stepZ < 0 ? ((gz0 + iz * s - oz) / dz) : Infinity;
-  const nxy = nx * ny;
-  let tCur = 0;
-  while (tCur < tMax && ix >= 0 && ix < nx && iy >= 0 && iy < ny && iz >= 0 && iz < nz) {
-    const cell = iz * nxy + iy * nx + ix;
-    const start = cellStart[cell], end = cellStart[cell + 1];
-    for (let k = start; k < end; k++) {
-      const t = cellTris[k];
-      if (triStamp[t] === stamp) continue;
-      triStamp[t] = stamp;
-      const t3 = t * 3;
-      // Exiting a closed solid along inward ray d requires outward normal fn . d > 0.
-      if (faceNorms[t3] * dx + faceNorms[t3 + 1] * dy + faceNorms[t3 + 2] * dz <= 1e-6) continue;
-      if (faceGroups && faceGroups[t] !== vGroup) continue;
-      const ia = ids[t3], ib = ids[t3 + 1], ic = ids[t3 + 2];
-      if (ia === skipV || ib === skipV || ic === skipV) continue;
-      const a = ia * 3, b = ib * 3, c = ic * 3;
-      const ax = P[a], ay = P[a + 1], az = P[a + 2];
-      const e1x = P[b] - ax, e1y = P[b + 1] - ay, e1z = P[b + 2] - az;
-      const e2x = P[c] - ax, e2y = P[c + 1] - ay, e2z = P[c + 2] - az;
-      const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
-      const det = e1x * px + e1y * py + e1z * pz;
-      if (det > -detEps && det < detEps) continue;
-      const invDet = 1 / det;
-      const tx = ox - ax, ty = oy - ay, tz = oz - az;
-      const u = (tx * px + ty * py + tz * pz) * invDet;
-      if (u < -1e-7 || u > 1 + 1e-7) continue;
-      const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
-      const v = (dx * qx + dy * qy + dz * qz) * invDet;
-      if (v < -1e-7 || u + v > 1 + 1e-7) continue;
-      const hit = (e2x * qx + e2y * qy + e2z * qz) * invDet;
-      if (hit > hitEps && hit < tMax) tMax = hit;
+  const invX = dx !== 0 ? 1 / dx : (dx < 0 ? -1e300 : 1e300);
+  const invY = dy !== 0 ? 1 / dy : (dy < 0 ? -1e300 : 1e300);
+  const invZ = dz !== 0 ? 1 / dz : (dz < 0 ? -1e300 : 1e300);
+  const { bMinX, bMinY, bMinZ, bMaxX, bMaxY, bMaxZ, nA, nB, triIdx } = bvh;
+  if (rayBoxNear(ox, oy, oz, invX, invY, invZ, bMinX[0], bMinY[0], bMinZ[0], bMaxX[0], bMaxY[0], bMaxZ[0], tMax) === Infinity) return tMax;
+  let sp = 1, budget = 512;
+  stack[0] = 0;
+  while (sp > 0 && budget > 0) {
+    const u = stack[--sp];
+    const nb = nB[u];
+    if (nb <= 0) {
+      const start = nA[u], end = start - nb;
+      for (let k = start; k < end; k++) {
+        if (--budget < 0) break;
+        const t = triIdx[k], t3 = t * 3;
+        // Exiting a closed solid along inward ray d requires outward normal fn . d > 0.
+        if (faceNorms[t3] * dx + faceNorms[t3 + 1] * dy + faceNorms[t3 + 2] * dz <= 1e-6) continue;
+        if (faceGroups && faceGroups[t] !== vGroup) continue;
+        const ia = ids[t3], ib = ids[t3 + 1], ic = ids[t3 + 2];
+        if (ia === skipV || ib === skipV || ic === skipV) continue;
+        const a = ia * 3, b = ib * 3, c = ic * 3;
+        const ax = P[a], ay = P[a + 1], az = P[a + 2];
+        const e1x = P[b] - ax, e1y = P[b + 1] - ay, e1z = P[b + 2] - az;
+        const e2x = P[c] - ax, e2y = P[c + 1] - ay, e2z = P[c + 2] - az;
+        const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x;
+        const det = e1x * px + e1y * py + e1z * pz;
+        if (det > -detEps && det < detEps) continue;
+        const invDet = 1 / det;
+        const tx = ox - ax, ty = oy - ay, tz = oz - az;
+        const bu = (tx * px + ty * py + tz * pz) * invDet;
+        if (bu < -1e-7 || bu > 1 + 1e-7) continue;
+        const qx = ty * e1z - tz * e1y, qy = tz * e1x - tx * e1z, qz = tx * e1y - ty * e1x;
+        const bv = (dx * qx + dy * qy + dz * qz) * invDet;
+        if (bv < -1e-7 || bu + bv > 1 + 1e-7) continue;
+        const hit = (e2x * qx + e2y * qy + e2z * qz) * invDet;
+        if (hit > hitEps && hit < tMax) tMax = hit;
+      }
+    } else {
+      const left = nA[u], right = nb;
+      const dL = rayBoxNear(ox, oy, oz, invX, invY, invZ, bMinX[left], bMinY[left], bMinZ[left], bMaxX[left], bMaxY[left], bMaxZ[left], tMax);
+      const dR = rayBoxNear(ox, oy, oz, invX, invY, invZ, bMinX[right], bMinY[right], bMinZ[right], bMaxX[right], bMaxY[right], bMaxZ[right], tMax);
+      if (dL < dR) {
+        if (dR < tMax && sp < 126) stack[sp++] = right;
+        if (dL < tMax && sp < 126) stack[sp++] = left;
+      } else {
+        if (dL < tMax && sp < 126) stack[sp++] = left;
+        if (dR < tMax && sp < 126) stack[sp++] = right;
+      }
     }
-    if (tNextX <= tNextY && tNextX <= tNextZ) { tCur = tNextX; tNextX += tDeltaX; ix += stepX; }
-    else if (tNextY <= tNextZ) { tCur = tNextY; tNextY += tDeltaY; iy += stepY; }
-    else { tCur = tNextZ; tNextZ += tDeltaZ; iz += stepZ; }
   }
   return tMax;
 }
@@ -168,74 +255,9 @@ function fastAtan2Pos(y, x) {
 
 
 function splitGridAndRay(P, ids, normals, minCos, depth, T, V, labels, faceNorms, faceGroups, vGroup, nonBaseVert, offDir, offMag, h, colorTris, nonBaseTris, minX, minY, minZ, maxX, maxY, maxZ, edgeLenSum, validTris, maxExt) {
-  // Layer B (H029 + H103): Uniform 3D-Grid 4-Ray Cone Opposite-Wall Clearance with exit-face pruning.
-  const ex = maxX - minX, ey = maxY - minY, ez = maxZ - minZ;
-  const avgEdge = validTris > 0 ? edgeLenSum / validTris : maxExt;
-  let cellSize = Math.max(maxExt / 48, avgEdge * 1.5, 1e-12);
-  let nx = Math.max(1, Math.min(48, Math.ceil(ex / cellSize) + 1));
-  let ny = Math.max(1, Math.min(48, Math.ceil(ey / cellSize) + 1));
-  let nz = Math.max(1, Math.min(48, Math.ceil(ez / cellSize) + 1));
-  while (nx * ny * nz > 65536) {
-    cellSize *= 1.25;
-    nx = Math.max(1, Math.ceil(ex / cellSize) + 1);
-    ny = Math.max(1, Math.ceil(ey / cellSize) + 1);
-    nz = Math.max(1, Math.ceil(ez / cellSize) + 1);
-  }
-  const invS = 1 / cellSize, pad = cellSize * 1e-4;
-  const gx0 = minX - pad, gy0 = minY - pad, gz0 = minZ - pad;
-  const nCells = nx * ny * nz, nxy = nx * ny;
-  const cellCounts = new Int32Array(nCells);
-  // Store clamped cell bounds per triangle to avoid recomputing min/max in pass 2.
-  const tBounds = new Uint8Array(T * 6);
-  for (let t = 0; t < T; t++) {
-    const t3 = t * 3, a = ids[t3] * 3, b = ids[t3 + 1] * 3, c = ids[t3 + 2] * 3;
-    const ax = P[a], bx = P[b], cx = P[c];
-    const ay = P[a + 1], by = P[b + 1], cy = P[c + 1];
-    const az = P[a + 2], bz = P[b + 2], cz = P[c + 2];
-    const tx0 = ax < bx ? (ax < cx ? ax : cx) : (bx < cx ? bx : cx);
-    const tx1 = ax > bx ? (ax > cx ? ax : cx) : (bx > cx ? bx : cx);
-    const ty0 = ay < by ? (ay < cy ? ay : cy) : (by < cy ? by : cy);
-    const ty1 = ay > by ? (ay > cy ? ay : cy) : (by > cy ? by : cy);
-    const tz0 = az < bz ? (az < cz ? az : cz) : (bz < cz ? bz : cz);
-    const tz1 = az > bz ? (az > cz ? az : cz) : (bz > cz ? bz : cz);
-    let ix0 = ((tx0 - gx0) * invS) | 0, ix1 = ((tx1 - gx0) * invS) | 0;
-    let iy0 = ((ty0 - gy0) * invS) | 0, iy1 = ((ty1 - gy0) * invS) | 0;
-    let iz0 = ((tz0 - gz0) * invS) | 0, iz1 = ((tz1 - gz0) * invS) | 0;
-    if (ix0 < 0) ix0 = 0; else if (ix0 >= nx) ix0 = nx - 1;
-    if (ix1 < 0) ix1 = 0; else if (ix1 >= nx) ix1 = nx - 1;
-    if (iy0 < 0) iy0 = 0; else if (iy0 >= ny) iy0 = ny - 1;
-    if (iy1 < 0) iy1 = 0; else if (iy1 >= ny) iy1 = ny - 1;
-    if (iz0 < 0) iz0 = 0; else if (iz0 >= nz) iz0 = nz - 1;
-    if (iz1 < 0) iz1 = 0; else if (iz1 >= nz) iz1 = nz - 1;
-    const b6 = t * 6;
-    tBounds[b6] = ix0; tBounds[b6 + 1] = ix1;
-    tBounds[b6 + 2] = iy0; tBounds[b6 + 3] = iy1;
-    tBounds[b6 + 4] = iz0; tBounds[b6 + 5] = iz1;
-    for (let iz = iz0; iz <= iz1; iz++) {
-      const zOff = iz * nxy;
-      for (let iy = iy0; iy <= iy1; iy++) {
-        const yOff = zOff + iy * nx;
-        for (let ix = ix0; ix <= ix1; ix++) cellCounts[yOff + ix]++;
-      }
-    }
-  }
-  const cellStart = new Int32Array(nCells + 1);
-  for (let i = 0; i < nCells; i++) cellStart[i + 1] = cellStart[i] + cellCounts[i];
-  const cellTris = new Int32Array(cellStart[nCells]);
-  const writePtr = cellStart.slice(0, nCells);
-  for (let t = 0; t < T; t++) {
-    const b6 = t * 6;
-    const ix0 = tBounds[b6], ix1 = tBounds[b6 + 1], iy0 = tBounds[b6 + 2], iy1 = tBounds[b6 + 3], iz0 = tBounds[b6 + 4], iz1 = tBounds[b6 + 5];
-    for (let iz = iz0; iz <= iz1; iz++) {
-      const zOff = iz * nxy;
-      for (let iy = iy0; iy <= iy1; iy++) {
-        const yOff = zOff + iy * nx;
-        for (let ix = ix0; ix <= ix1; ix++) cellTris[writePtr[yOff + ix]++] = t;
-      }
-    }
-  }
-  const triStamp = new Int32Array(T);
-  let stamp = 0;
+  // Layer B (H029 + H103): Adaptive flat AABB BVH 4-Ray Cone Opposite-Wall Clearance with exit-face pruning.
+  const bvh = buildTriBvh(P, ids, T);
+  const bvhStack = new Int32Array(128);
   const COS25 = 0.9063077870366499, SIN25 = 0.42261826174069944;
   const COS120 = -0.5, SIN120 = 0.8660254037844386;
   for (let vi = 0; vi < V; vi++) {
@@ -245,7 +267,7 @@ function splitGridAndRay(P, ids, normals, minCos, depth, T, V, labels, faceNorms
     const mag = offMag[vi];
     const maxDist = h[vi] * mag * 2.25;
     const ox = P[v3], oy = P[v3 + 1], oz = P[v3 + 2], vg = vGroup[vi];
-    let minTau = traceGrid(ox, oy, oz, rdx, rdy, rdz, maxDist, vi, vg, ids, P, faceNorms, faceGroups, cellStart, cellTris, gx0, gy0, gz0, invS, cellSize, nx, ny, nz, ++stamp, triStamp, maxExt);
+    let minTau = traceBvh(ox, oy, oz, rdx, rdy, rdz, maxDist, vi, vg, ids, P, faceNorms, faceGroups, bvh, bvhStack, maxExt);
     if (V <= 4096 || minCos[vi] < 0.995 || minTau < maxDist) {
     let ux, uy, uz;
     if (Math.abs(rdx) < 0.9) { ux = 0; uy = -rdz; uz = rdy; }
@@ -254,13 +276,13 @@ function splitGridAndRay(P, ids, normals, minCos, depth, T, V, labels, faceNorms
     ux *= uInv; uy *= uInv; uz *= uInv;
     const vx = rdy * uz - rdz * uy, vy = rdz * ux - rdx * uz, vz = rdx * uy - rdy * ux;
     let cMax = minTau;
-    let hit = traceGrid(ox, oy, oz, rdx * COS25 + ux * SIN25, rdy * COS25 + uy * SIN25, rdz * COS25 + uz * SIN25, cMax, vi, vg, ids, P, faceNorms, faceGroups, cellStart, cellTris, gx0, gy0, gz0, invS, cellSize, nx, ny, nz, ++stamp, triStamp, maxExt);
+    let hit = traceBvh(ox, oy, oz, rdx * COS25 + ux * SIN25, rdy * COS25 + uy * SIN25, rdz * COS25 + uz * SIN25, cMax, vi, vg, ids, P, faceNorms, faceGroups, bvh, bvhStack, maxExt);
     if (hit < minTau) { minTau = hit; cMax = hit; }
     const bx2 = ux * COS120 + vx * SIN120, by2 = uy * COS120 + vy * SIN120, bz2 = uz * COS120 + vz * SIN120;
-    hit = traceGrid(ox, oy, oz, rdx * COS25 + bx2 * SIN25, rdy * COS25 + by2 * SIN25, rdz * COS25 + bz2 * SIN25, cMax, vi, vg, ids, P, faceNorms, faceGroups, cellStart, cellTris, gx0, gy0, gz0, invS, cellSize, nx, ny, nz, ++stamp, triStamp, maxExt);
+    hit = traceBvh(ox, oy, oz, rdx * COS25 + bx2 * SIN25, rdy * COS25 + by2 * SIN25, rdz * COS25 + bz2 * SIN25, cMax, vi, vg, ids, P, faceNorms, faceGroups, bvh, bvhStack, maxExt);
     if (hit < minTau) { minTau = hit; cMax = hit; }
     const bx3 = ux * COS120 - vx * SIN120, by3 = uy * COS120 - vy * SIN120, bz3 = uz * COS120 - vz * SIN120;
-    hit = traceGrid(ox, oy, oz, rdx * COS25 + bx3 * SIN25, rdy * COS25 + by3 * SIN25, rdz * COS25 + bz3 * SIN25, cMax, vi, vg, ids, P, faceNorms, faceGroups, cellStart, cellTris, gx0, gy0, gz0, invS, cellSize, nx, ny, nz, ++stamp, triStamp, maxExt);
+    hit = traceBvh(ox, oy, oz, rdx * COS25 + bx3 * SIN25, rdy * COS25 + by3 * SIN25, rdz * COS25 + bz3 * SIN25, cMax, vi, vg, ids, P, faceNorms, faceGroups, bvh, bvhStack, maxExt);
     if (hit < minTau) minTau = hit;
     }
     if (minTau < maxDist) {

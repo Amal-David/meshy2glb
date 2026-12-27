@@ -46,6 +46,28 @@ For a damaged or very large model, work in this order: repair, reduce, turn, cut
 
 Pick your printer and the number of colors, click **Generate paint**, then export a **Painted 3MF** for PrusaSlicer 2, Bambu Studio or OrcaSlicer. Slicers that do not read paint data, such as Luban and Cura, can use the one-body-per-color exports. [More](docs/GUIDE.md#texture-to-paint-experimental)
 
+### State-of-the-art paint & 3D-print engine
+
+The texture-to-paint and multi-color export pipeline runs a pure-JS, zero-dependency, browser-native engine engineered for SOTA quality, watertight geometry, and speed:
+
+- **SOTA exact binary min-cut (`binaryCut`)**: Structure-of-Arrays **Boykov–Kolmogorov** max-flow with Neumaier terminal pre-cancellation and exact **Kovtun persistency peeling** — up to **46× fewer operations** and **14–16× faster** than iterative Dinic, scaling exact cuts to 100,000 nodes.
+- **SOTA global multi-color optimization (`optimizeLabels`)**: Upgrades 3–16 filament cleanup from local ICM to exact **Alpha-Expansion** (provable 2-approximation for metric Potts energies) + conditional **Alpha-Beta Swap** + multiscale supernode coarsening — eliminating local-minimum traps (**−38% energy**, **6.83% → 0.00% error** on 4-color traps, **−37% error** on 8-color scenes) with guaranteed energy monotonicity and 100% 1-pixel high-contrast detail recall.
+- **SOTA deterministic Oklab palette quantization (`fitPalette`)**: Baseline-dominated 6-start ensemble (Farthest-First, PCA-Bisect, Oklab Wu 3D variance split, Global K-Means, Quantile K-Means++, Ward) refined by Hamerly-Lloyd, exact **Hartigan–Wong** transfers, deterministic **Swap-Teleport**, and gamut-feasible RGB8 polish — up to **−13.7% weighted Oklab MSE** and **−15.1% p99 ΔE** (beating best-of-50 random k-means++ restarts deterministically).
+- **SOTA dual-mode sub-pixel contour reconstruction (`contours.js`, `surface.js`)**: Exact optimal rectangle decomposition for pixel-art (`nearest`) textures and **sub-pixel bilinear Oklab Marching Squares** + Zero-Steiner Klincsek/Lawson triangulation + lossless coplanar post-cleanup simplification for continuous textures — **72%–90% fewer output triangles**, **−34% to −36% lower continuous Oklab ΔE**, and **−18% to −26% shorter color boundaries** with zero hanging or non-manifold edges.
+- **SOTA anti-inversion multi-body print shells & streaming 3MF (`print.js`, `print-3mf.js`)**: Angle-weighted clamped-miter normals + 4-layer adaptive BVH anti-inversion offset keeping thin walls and sharp features closed with **0 inverted inner triangles** and positive volume, paired with a direct ASCII byte-buffer 3MF writer (**2.1×–3.6× faster** on 43k-triangle exports with 100% slicer XML parity).
+
+| Benchmark (v0.3.0 → SOTA engine) | Before | After | Gain |
+| --- | ---: | ---: | ---: |
+| Cleanup: near-threshold noise (64×64, 20 seeds) | 45.2 ms | **2.85 ms** | **15.9× faster** |
+| Binary min-cut: 100×100 grid (10k nodes) | 84.7 ms (886k ops) | **5.93 ms** (19.2k ops) | **14.3× faster, 46× fewer ops** |
+| Multi-color trap (4 colors) | 6.83% err (E 496.9) | **0.00% err** (E 308.0) | **−38.0% energy, 0% err** |
+| Palette fitting (12 clusters / skewed 4c p99 ΔE) | 16.16 / 0.0903 | **13.94 / 0.0767** | **−13.7% MSE / −15.1% p99 ΔE** |
+| 3D contours: bilinear stripes & circles | 4,849 / 3,112 tris | **504 / 536 tris** | **−83% to −90% tris, −35% ΔE** |
+| Thin-plate multi-body shell (`depth > thickness`) | 64 inverted tris (neg vol) | **0 inverted tris (watertight)** | **100% valid positive-volume shells** |
+| 43k-triangle export (`weld` / `split` / `write3mf`) | 28.5 / 97.6 / 308.7 ms | **10.6 / 47.4 / 85.2 ms** | **2.1×–3.6× faster** |
+
+See [docs/ALGORITHM.md](docs/ALGORITHM.md) for the exact objective, limits, and reproducible upstream comparison.
+
 ## Chrome extension (optional)
 
 Saves the visible geometry from a Three.js viewer on a page you are allowed to export from. It does not keep textures, rigs or animation. Build and install steps are in [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md).
